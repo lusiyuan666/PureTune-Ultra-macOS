@@ -97,7 +97,8 @@ async function run() {
     await w.mouse.move(8, 90)
     await rpc('seek', { value: marker + 0.1 })
     await w.waitForFunction(() => !!document.querySelector('.line.active'))
-    await w.waitForTimeout(1200)
+    await w.locator('body.idle').waitFor()
+    await w.waitForTimeout(680)
     await shot('lyrics')
     console.log(
       'Captured public previews',

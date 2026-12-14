@@ -404,7 +404,14 @@ main {
 }
 
 #left {
+  /* WPF CubicEase / EaseOut. Keep idle movement independent of beat scale
+     and focus mode so even an interrupted transition moves both by 44px. */
+  --idle-slide: translate 320ms cubic-bezier(0.33333, 1, 0.66667, 1);
+  --focus-ease: 480ms cubic-bezier(0.18, 0.8, 0.22, 1);
   transition: translate 0.48s cubic-bezier(0.18, 0.8, 0.22, 1);
+}
+.idle #left {
+  --idle-slide: translate 600ms cubic-bezier(0.33333, 1, 0.66667, 1);
 }
 #large {
   cursor: pointer;
@@ -412,8 +419,8 @@ main {
     width 0.36s,
     height 0.36s,
     transform 0.14s ease-out,
-    scale 0.46s cubic-bezier(0.18, 0.8, 0.22, 1),
-    margin 0.4s;
+    scale var(--focus-ease),
+    var(--idle-slide);
 }
 #rolling,
 #lingo {
@@ -425,8 +432,11 @@ main {
   translate: 49% 0;
 }
 .focus-cover #large {
-  scale: 1.14;
-  margin-block: 2.6vh;
+  scale: 1.18;
+}
+.focus-cover #meta,
+.focus-cover #transport {
+  transform: translateY(32px);
 }
 .focus-cover #rolling,
 .focus-cover #lingo {
@@ -439,25 +449,32 @@ main {
   transition: opacity 0.24s;
 }
 #transport {
-  transition: opacity 0.22s 0.09s;
+  transition:
+    opacity 220ms cubic-bezier(0.33333, 1, 0.66667, 1) 90ms,
+    transform var(--focus-ease);
 }
 #meta {
-  transition: translate 0.4s;
+  transition:
+    var(--idle-slide),
+    transform var(--focus-ease);
 }
 .idle #lyricTools,
 .idle #meta button:last-child,
 .idle #lingo {
   opacity: 0;
   pointer-events: none;
-  transition: opacity 0.55s;
+  transition: opacity 550ms cubic-bezier(0.33333, 1, 0.66667, 1);
 }
 .idle #transport {
   opacity: 0;
   pointer-events: none;
-  transition: opacity 0.19s;
+  transition:
+    opacity 190ms cubic-bezier(0.33333, 1, 0.66667, 1),
+    transform var(--focus-ease);
 }
+.idle #large,
 .idle #meta {
-  translate: 0 9px;
+  translate: 0 44px;
 }
 .idle #immersive,
 .idle #immersive * {

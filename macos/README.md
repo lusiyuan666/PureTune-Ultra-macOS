@@ -2,7 +2,7 @@
 
 这是 [PureTune Ultra for macOS](https://github.com/lusiyuan666/PureTune-Ultra-macOS) 的应用目录。感谢 [@i-han9](https://github.com/i-han9) 开源 [PureTune](https://github.com/i-han9/PureTune)。原作、Ultra 与社区贡献者的署名和许可说明见[仓库首页](../README.md)。
 
-本次 Mac 修订 3 的逐页对照、测试方法和平台差异记录在[功能对照](PARITY.md)。
+本次 Mac 修订 4 的逐页对照、测试方法和平台差异记录在[功能对照](PARITY.md)。
 
 ## 安装与使用
 
@@ -12,7 +12,7 @@
 - 「本地音乐」支持多文件、递归文件夹或直接拖放。移出曲库和清空曲库均保留原文件。本地红心单独保存。支持同名 LRC，匹配在线歌词时会将歌名与歌手发送给音乐平台，自动匹配默认关闭。
 - 主页默认跟随正在播放的封面和系统外观。在「设置 → 设计师配色」可选「流光沉浸」强化深色效果。「玻璃效果强度」控制背景表面的显示强度。无封面时使用默认底色。
 - 点击底部封面或歌名进入沉浸歌词。收起歌词时保留主页和当前歌词，反向切换会从当前透明度继续。仅在歌词页进入全屏时，收起歌词会恢复窗口大小。点击歌词可跳转，滚动浏览后自动回到当前句。译文、音译独立切换，本曲与全局歌词校时步长均为 0.1 秒。逐字信息来自 QRC 或 YRC，缺少逐字时间的歌曲可按行估算。
-- 在歌词页点大封面进入纯享模式，再点一次返回。静置 3.5 秒自动隐藏控件，可在设置中分别关闭。桌面歌词支持沉浸或经典双行、鼠标穿透和最小化自动显示。
+- 在歌词页点大封面进入纯享模式，再点一次返回。静置 3.5 秒后，播放控制和专辑名淡出，封面、歌名与歌手一起下移 44 像素。移动鼠标即可恢复。可在设置中分别关闭歌词页与纯享封面页的自动隐藏。桌面歌词支持沉浸或经典双行、鼠标穿透和最小化自动显示。
 - 侧栏可看当前播放列表和最近播放的 100 首不同歌曲。多选时可用 Shift 连选，⌘A 选中筛选结果。待播清单可以插歌、拖动、移除和指定下一首。歌单编辑会影响真实账号。网易云普通自建歌单在未筛选时可调序，保存前核对原顺序，保存后重新读取。跨歌单移动先确认目标已添加，再移除源歌曲。
 - 默认共享输出。在播放条、待播清单、歌词页或设置启用独占。只有 Core Audio 授予当前进程设备独占权才会显示「独占 · 开」。暂停淡出后释放设备，显示「待机」，恢复播放时重新申请。申请失败会显示提示并尽量保留共享播放。音频跟随设备当前采样率，必要时重采样。可悬停在「独占」查看音源与输出采样率。
 - 关闭窗口后保留播放，可从 Dock 或菜单栏返回。⌘Q 完全退出。登录时后台启动默认关闭。
@@ -48,7 +48,7 @@ pnpm install --frozen-lockfile --ignore-scripts
 pnpm build
 ```
 
-产物为 `artifacts/PureTune Ultra.app` 和 `artifacts/PureTune-Ultra-1.2.11-macOS-arm64.dmg`。开发运行可执行 `pnpm start`。开发与正式应用默认使用相同数据目录，建议回归测试使用下方独立配置。
+产物为 `artifacts/PureTune Ultra.app` 和 `artifacts/PureTune-Ultra-1.2.12-macOS-arm64.dmg`。开发运行可执行 `pnpm start`。开发与正式应用默认使用相同数据目录，建议回归测试使用下方独立配置。
 
 ## 回归验证
 
@@ -57,11 +57,14 @@ pnpm test
 export PURETUNE_EXE="$PWD/artifacts/PureTune Ultra.app/Contents/MacOS/PureTune Ultra"
 export CORE="$PWD/artifacts/PureTune Ultra.app/Contents/Resources/core/PureTuneCore"
 pnpm verify
+pnpm verify:immersive
 LIVE=1 pnpm verify:pages
 COUNT=3000 pnpm verify:lists
 LINES=18000 pnpm verify:lyrics
 node tests/qr.cjs
 ```
+
+`pnpm verify:immersive` 在常规窗口、小窗口、纯享封面和原生全屏中测量下沉及复位距离，并检查队列与动画中途唤醒。
 
 `pnpm verify:lists` 生成一首 32 位歌手的合唱和一首超长歌手名的曲目，检查行高、完整名单、滚动、定位以及缩小窗口后的显示。`pnpm preview` 在临时未登录配置中播放平台公开曲目，使用遮挡后的界面生成两张截图，保存到 `.build/previews`。
 

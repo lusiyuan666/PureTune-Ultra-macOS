@@ -431,7 +431,7 @@ function settings() {
  <h3>全局快捷键</h3><div class="panel glass">${toggle('后台快捷键', 'shortcuts', '使用两个以上修饰键与字母、方向键或空格组合')}${['播放或暂停', '上一首', '下一首', '增加音量', '降低音量'].map((v, i) => `<label>${v}<em></em>${btn('record:' + i, '', cfg.hotkeys[i], '录制快捷键', 'glass')}</label>`).join('')}${btn('resetKeys', 'RotateCcw', '恢复默认快捷键')}</div>
  <h3>性能与缓存</h3><div class="panel glass">${pick('逐字动画刷新率上限', 'fps', { 0: '跟随屏幕', 30: '30 Hz', 60: '60 Hz', 120: '120 Hz' })}<label><small id="metrics">正在统计…</small><em></em>${btn('cleanCache', 'Trash2', '清理网页缓存')}</label></div>
  <h3>账号与音源管理</h3><div class="panel glass">${btn('account', 'CircleUserRound', '管理账号与登录状态')}${btn('source:0', '', '网易云音乐')}${btn('source:1', '', 'QQ 音乐')}</div>
- <h3>关于</h3><div class="panel glass"><b>PureTune Ultra　1.2.11　Mac 修订 3</b><p>macOS · Apple Silicon · Electron · Core Audio</p><small>原作 i-han9　Ultra 维护 lusiyuan666　仅供非商业使用</small><header>${btn('changes', 'BookOpen', '更新内容')}${btn('dataFolder', 'FolderClosed', '打开数据目录')}${btn('project', 'ExternalLink', 'GitHub 仓库')}</header></div>`
+ <h3>关于</h3><div class="panel glass"><b>PureTune Ultra　1.2.12　Mac 修订 4</b><p>macOS · Apple Silicon · Electron · Core Audio</p><small>原作 i-han9　Ultra 维护 lusiyuan666　仅供非商业使用</small><header>${btn('changes', 'BookOpen', '更新内容')}${btn('dataFolder', 'FolderClosed', '打开数据目录')}${btn('project', 'ExternalLink', 'GitHub 仓库')}</header></div>`
   const label = $('#metrics')
   rpc('metrics')
     .then((m) => {
@@ -604,7 +604,7 @@ async function action(act, el) {
   switch (op) {
     case 'changes':
       return modal(
-        '<h2>Mac 修订 3</h2><p>多位歌手保持在同一行，点击人数可查看完整名单。长歌单和待播队列按可见区域加载，减少滚动和切歌时的卡顿。</p><p>主页和歌词页随专辑封面变色。点击歌词页的封面进入纯享模式，再点一次回到歌词。</p><p>长歌词按可见范围绘制，支持拖动浏览、逐字高亮和单曲校时。</p><p>「独占 · 开」表示已获得设备。「待机」表示播放时申请，暂停后释放。「共享」表示系统未授予独占。</p>',
+        '<h2>1.2.12 · Mac 修订 4</h2><p>沉浸歌词与纯享封面页静置 3.5 秒后，封面、歌名和歌手同步下沉。移动鼠标即可唤回播放控制。可在设置中分别关闭自动隐藏。</p><p>多位歌手保持在同一行，点击人数可查看完整名单。长歌单和待播队列按可见区域加载，减少滚动和切歌时的卡顿。</p><p>主页和歌词页随专辑封面变色。点击歌词页的封面进入纯享模式，再点一次回到歌词。</p><p>长歌词按可见范围绘制，支持拖动浏览、逐字高亮和单曲校时。</p><p>「独占 · 开」表示已获得设备。「待机」表示播放时申请，暂停后释放。「共享」表示系统未授予独占。</p>',
       )
     case 'dataFolder':
       return rpc('dataFolder')

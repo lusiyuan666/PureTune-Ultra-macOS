@@ -283,8 +283,8 @@ function menus() {
   )
   app.setAboutPanelOptions({
     applicationName: title,
-    applicationVersion: '1.2.11',
-    version: '3',
+    applicationVersion: app.getVersion(),
+    version: '4',
     copyright: '© 2026 i-han9 · Ultra by lusiyuan666',
     credits: 'PureTune · MIT\nBASS © Un4seen Developments Ltd.\nQRC © Jixun Wu · Lucide icons',
   })

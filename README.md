@@ -2,6 +2,16 @@
 
 面向 Apple 芯片 Mac 的桌面音乐播放器。支持网易云音乐、QQ 音乐和本地曲库，使用 Electron 构建界面，通过 Core Audio 输出音频。
 
+## 下载与安装
+
+**[下载 PureTune Ultra 1.2.12 · macOS 安装包（DMG）](https://github.com/lusiyuan666/PureTune-Ultra-macOS/releases/download/v1.2.12/PureTune-Ultra-1.2.12-macOS-arm64.dmg)**　[版本说明与校验值](https://github.com/lusiyuan666/PureTune-Ultra-macOS/releases/tag/v1.2.12) · [全部版本](https://github.com/lusiyuan666/PureTune-Ultra-macOS/releases)
+
+适用于 **Apple 芯片（M 系列）和 macOS 13 或更新版本**。打开 DMG，将「PureTune Ultra」拖入「应用程序」。升级前请先按 ⌘Q 退出旧版。安装包已包含运行环境，无需另装开发工具。
+
+> 安装包使用本机临时签名，尚未经过 Apple Developer ID 签名和公证。macOS 可能阻止打开。请从本仓库的 Releases 下载，并核对该版本的 SHA-256。
+
+## 项目与致谢
+
 **特别感谢原作者 [@i-han9](https://github.com/i-han9) 开源 [PureTune](https://github.com/i-han9/PureTune)！** 原作的音源接入、歌词解析和播放引擎为这个版本打下了基础。也感谢参与 PureTune 和 Ultra 开发的每一位贡献者。
 
 本项目由 [@lusiyuan666](https://github.com/lusiyuan666) 独立维护，源自 [PureTune Ultra Windows 版](https://github.com/lusiyuan666/PureTune-Ultra)。本仓库只包含 Mac 客户端及其构建所需的公共源码和资源。
@@ -18,7 +28,7 @@
 
 ### 沉浸歌词
 
-点击封面进入歌词页。可以逐字跟唱、滚动浏览、点击歌词跳转，也可以再点大封面进入纯享模式。
+点击播放条的封面进入歌词页。静置 3.5 秒，封面、歌名和歌手会一起下沉，播放控件淡出。移动鼠标即可唤回控件。点击大封面可切换到纯享模式。
 
 ![PureTune Ultra macOS 沉浸歌词播放页](docs/screenshots/ultra-lyrics.png)
 
@@ -42,7 +52,7 @@ pnpm install --frozen-lockfile --ignore-scripts
 pnpm start
 ```
 
-运行 `pnpm build` 生成应用和磁盘映像。目标系统为 macOS 13 及以上。当前构建使用本机临时签名，未通过 Apple Developer ID 签名和公证。
+运行 `pnpm build` 生成应用和磁盘映像。目标系统为 macOS 13 及以上。
 
 ## 许可与声明
 

@@ -15,7 +15,9 @@
   --soft: #fffc;
   --hover: #fff2;
   --fog: #ffffff1c;
-  --cover: min(28vw, 44vh);
+  /* Reserve space for the 1.18x focus cover and toolbar on short windows. */
+  --cover: min(28vw, 46vh, 440px, 67vh - 180px);
+  --tools-height: 54px;
   --track: #ffffff48;
   --color: #fff;
 }
@@ -50,7 +52,7 @@
   background: linear-gradient(#08142b17, #01051836);
 }
 #lyricTools {
-  height: 54px;
+  height: var(--tools-height);
   display: flex;
   align-items: center;
   gap: 10px;
@@ -65,7 +67,7 @@
 }
 .focus {
   display: grid;
-  height: calc(100% - 54px);
+  height: calc(100% - var(--tools-height));
   grid-template-columns: 50% 50%;
 }
 #left {
@@ -74,7 +76,10 @@
   min-height: 0;
   align-items: center;
   flex-direction: column;
-  padding-top: 3.3vh;
+  /* Balance the top bar so the complete stack is centered in the window.
+     Keep the controls' slot when they fade to avoid a second layout shift. */
+  padding-bottom: var(--tools-height);
+  justify-content: safe center;
   padding-left: 1vw;
 }
 #large {
@@ -111,18 +116,18 @@
 }
 #meta h2 {
   line-height: 1.35;
-  font-size: clamp(21px, 2.1vw, 36px);
+  font-size: clamp(21px, min(2.1vw, 3.3vh), 36px);
   letter-spacing: 0;
   max-width: 100%;
 }
 #meta button {
   padding: 1px 4px;
   min-height: 0;
-  font-size: clamp(15px, 1.39vw, 24px);
+  font-size: clamp(15px, min(1.39vw, 2.2vh), 24px);
   max-width: 100%;
 }
 #meta button:last-child {
-  font-size: clamp(12px, 1.15vw, 19px);
+  font-size: clamp(12px, min(1.15vw, 1.85vh), 19px);
   color: #fffc;
 }
 #transport {
@@ -178,6 +183,7 @@
 .queued #left {
   padding: 2vh 4vw 3vh 5vw;
   align-items: start;
+  justify-content: flex-start;
 }
 .queued #large {
   width: 74px;
@@ -315,13 +321,7 @@
   color: #fff;
   min-height: 0;
 }
-:fullscreen #immersive {
-  --cover: min(29vw, 45vh);
-}
 @media (max-height: 665px) {
-  #immersive {
-    --cover: min(27vw, 40vh);
-  }
   #meta {
     margin: 2.1vh 0;
   }

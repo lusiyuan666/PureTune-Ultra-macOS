@@ -695,9 +695,15 @@ export function focusCover(enabled) {
   }
   wake()
 }
-let idleTimer
-function wake() {
+let idleTimer, lastPointer
+function wake(event) {
   if (!ctx.immersive) return
+  // Like the Windows player, ignore incidental motion below three pixels.
+  if (event?.type === 'pointermove' && !event.buttons) {
+    const { clientX: x, clientY: y } = event
+    if (lastPointer && Math.abs(x - lastPointer.x) < 3 && Math.abs(y - lastPointer.y) < 3) return
+    lastPointer = { x, y }
+  } else lastPointer = null
   clearTimeout(idleTimer)
   document.body.classList.remove('idle')
   if (!cfg.autoHide) return
@@ -706,7 +712,9 @@ function wake() {
       return
     if (
       (ctx.focus ? cfg.hideCover : cfg.hideLyrics) &&
-      !document.activeElement?.matches('#lyricTools :focus-visible,#transport :focus-visible')
+      !document.activeElement?.matches(
+        '#lyricTools :focus-visible,#transport :focus-visible,#meta button:last-child:focus-visible,#lingo :focus-visible',
+      )
     )
       document.body.classList.add('idle')
   }, 3500)

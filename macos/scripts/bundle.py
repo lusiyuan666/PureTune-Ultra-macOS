@@ -24,7 +24,7 @@ for entry in (app/'Frameworks').glob('Electron Helper*.app'):
     entry.rename(entry.with_name(new+'.app'))
 (app/'MacOS/Electron').rename(app/'MacOS'/title)
 modify(app,CFBundleName=title,CFBundleDisplayName=title,CFBundleExecutable=title,CFBundleIdentifier=bundle,
-       CFBundleIconFile='App.icns',CFBundleVersion='1.2.11.3',CFBundleShortVersionString='1.2.11',
+       CFBundleIconFile='App.icns',CFBundleVersion='1.2.12.4',CFBundleShortVersionString='1.2.12',
        LSApplicationCategoryType='public.app-category.music',CFBundleDevelopmentRegion='zh_CN',
        NSHumanReadableCopyright='© 2026 i-han9 · PureTune Ultra by lusiyuan666',
        NSMusicUsageDescription='播放你选择导入的音乐。',
