@@ -16,6 +16,9 @@ internal static class MacNetwork
     {
         var system = await Dns.GetHostAddressesAsync(name, ct);
         if (system.Length == 0 || !system.All(ip => ip.GetAddressBytes() is [198, 18 or 19, _, _])) return system;
+        var proxy = HttpClient.DefaultProxy.GetProxy(new Uri("https://" + name));
+        if (proxy is { IsAbsoluteUri: true, Scheme: "http" or "https", UserInfo.Length: 0 }
+            && IPAddress.TryParse(proxy.IdnHost, out var host) && IPAddress.IsLoopback(host)) return system;
         try
         {
             var bytes = await DnsClient.GetByteArrayAsync("https://dns.alidns.com/resolve?type=A&name=" + Uri.EscapeDataString(name), ct);
@@ -34,7 +37,7 @@ internal static class MacNetwork
     }
     internal static NeteaseApiClient Client() => new(new HttpClientHandler
         { AutomaticDecompression = DecompressionMethods.All }, Path.Combine(AppPaths.DataDirectory, "session.json"),
-        new NeteaseAudioUrlPolicy(Lookup, Connect));
+        new NeteaseAudioUrlPolicy(Lookup, Connect, uri => HttpClient.DefaultProxy.GetProxy(uri)));
 }
 
 // Electron wraps the random key using safeStorage. It is sent over the private

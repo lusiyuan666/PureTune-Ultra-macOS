@@ -4,7 +4,7 @@
 
 ## 下载与安装
 
-**[下载 PureTune Ultra 1.2.13 · macOS 安装包（DMG）](https://github.com/lusiyuan666/PureTune-Ultra-macOS/releases/download/v1.2.13/PureTune-Ultra-1.2.13-macOS-arm64.dmg)**　[版本说明与校验值](https://github.com/lusiyuan666/PureTune-Ultra-macOS/releases/tag/v1.2.13) · [全部版本](https://github.com/lusiyuan666/PureTune-Ultra-macOS/releases)
+**[下载 PureTune Ultra 1.2.15 · macOS 安装包（DMG）](https://github.com/lusiyuan666/PureTune-Ultra-macOS/releases/download/v1.2.15/PureTune-Ultra-1.2.15-macOS-arm64.dmg)**　[版本说明与校验值](https://github.com/lusiyuan666/PureTune-Ultra-macOS/releases/tag/v1.2.15) · [全部版本](https://github.com/lusiyuan666/PureTune-Ultra-macOS/releases)
 
 适用于 **Apple 芯片（M 系列）和 macOS 13 或更新版本**。打开 DMG，将「PureTune Ultra」拖入「应用程序」。升级前请先按 ⌘Q 退出旧版。安装包已包含运行环境，无需另装开发工具。
 
@@ -37,6 +37,10 @@
 两张图均为 Mac 客户端实机截图。使用独立的未登录配置，头像和昵称区域已遮挡，未载入个人歌单。画面中的推荐卡片来自平台公开内容。
 
 ## 使用
+
+- **跨平台歌单**　在歌曲旁点「添加到歌单」，选择另一个平台的自建歌单。跨平台曲目带有来源标识，可一键筛选。跨平台记录仅保存在本机，可从「设置 → 播放设置」导出曲目信息和排列位置，不含音频或账号凭据。
+- **拖动排序**　网易云普通自建歌单会同步该平台的曲目顺序。QQ 歌单和「我喜欢的音乐」的排序仅保存在本机。打开歌单后到「设置 → 播放设置 → 同步平台顺序」可恢复平台顺序，保留跨平台歌曲。
+- **双平台搜索**　按 ⌘F 搜索，在结果页切换平台。智能音源补全默认开启，原曲不可播放时会查找另一平台上有权限播放的同一录音。在播放设置中可以关闭。QQ 副歌标记支持悬停查看时间依据和点击跳转，估算位置仅供参考。
 
 - **播放与整理**　从 Finder 拖入本地文件或文件夹，按歌曲、专辑、歌手浏览。多位歌手同排显示，点击人数展开完整名单。支持列表筛选、多选、插歌、拖动排序和定位当前歌曲。
 - **歌词与外观**　支持原文、翻译、音译、逐字时间轴和单曲校时。桌面歌词可在主窗口最小化时自动显示。配色可跟随封面与系统外观。

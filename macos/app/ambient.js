@@ -103,17 +103,21 @@ export async function paintCover(track, cfg) {
   const strong = +cfg.glass === 2
   out.style.opacity = !cfg.glass
     ? 0
-    : light
+    : cfg.palette === 'DynamicLight'
       ? strong
-        ? 0.62
-        : 0.44
-      : cfg.palette === 'Dynamic'
+        ? 0.58
+        : 0.38
+      : light
         ? strong
-          ? 0.8
-          : 0.6
-        : strong
-          ? 0.56
-          : 0.38
+          ? 0.62
+          : 0.44
+        : cfg.palette === 'Dynamic'
+          ? strong
+            ? 0.8
+            : 0.6
+          : strong
+            ? 0.56
+            : 0.38
   blend(out, value?.surface, 350)
   blend(scene, value?.surface, 460)
 }

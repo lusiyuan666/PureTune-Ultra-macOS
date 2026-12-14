@@ -4,6 +4,7 @@ import { TrackViewport } from './track-viewport.js'
 import { LyricViewport, lineAt } from './lyric-viewport.js'
 import { paintCover } from './ambient.js'
 const defaults = {
+  smartSource: true,
   palette: 'adaptive',
   motion: true,
   backdrop: 'cover',
@@ -42,7 +43,18 @@ const defaults = {
   offset: {},
   collapse: false,
 }
-export const cfg = { ...defaults, ...JSON.parse(localStorage.getItem('preferences') || '{}') }
+function preferences() {
+  try {
+    return JSON.parse(localStorage.getItem('preferences') || '{}')
+  } catch {
+    return {}
+  }
+}
+export const cfg = { ...defaults, ...preferences() }
+if (cfg.palette === 'WarmSand') {
+  cfg.palette = 'DynamicLight'
+  save()
+}
 export function save() {
   localStorage.setItem('preferences', JSON.stringify(cfg))
 }
@@ -252,6 +264,7 @@ export function progress(data) {
       ? 0.75 * predicted + 0.25 * data.position
       : data.position
   frame.dirty = true
+  ctx.state.position = data.position
   duration = data.duration
   tick = performance.now()
   if (!document.hidden) updateRanges()
@@ -724,12 +737,16 @@ for (const event of ['pointermove', 'pointerdown', 'wheel', 'keydown', 'pointeru
 $('#large').onkeydown = (e) => {
   if (e.key === 'Enter') $('#large').click()
 }
-let chorus
+let chorus,
+  chorusGeneration = 0
 async function loadChorus(t) {
+  const rev = ++chorusGeneration
   chorus = null
-  if (t?.source !== 0) return
-  const marker = await rpc('chorus', { key: t.key }).catch(() => null)
-  if (ctx.state.track?.key === t.key && marker?.start > 1) {
+  updateChorus()
+  const marker = await rpc('chorus', { key: t?.source === 0 || t?.source === 1 ? t.key : '' }).catch(
+    () => null,
+  )
+  if (rev === chorusGeneration && ctx.state.track?.key === t?.key && marker?.start > 1) {
     chorus = marker
     updateChorus()
   }
@@ -740,9 +757,29 @@ function updateChorus() {
     if (r.dataset.chorus === value) continue
     r.dataset.chorus = value
     r.style.setProperty('--chorus', value || '-20px')
-    r.title = value ? '副歌 ' + time(chorus.start) : '播放进度'
+    r.title = value ? '副歌 ' + time(chorus.start) + ' · ' + chorus.reason + ' · 点击标记跳转' : '播放进度'
   }
 }
+document.addEventListener(
+  'pointerdown',
+  (e) => {
+    const r = e.target
+    if (!r.matches?.('input.progress') || e.button !== 0 || !r.dataset.chorus || !chorus) return
+    const box = r.getBoundingClientRect()
+    const distance = Math.abs(e.clientX - box.left - (box.width * chorus.start) / duration)
+    if (distance <= 6) {
+      e.preventDefault()
+      rpc('seek', { value: chorus.start }).catch(toast)
+    }
+  },
+  true,
+)
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) {
+    updateRanges()
+    updateChorus()
+  }
+})
 document.addEventListener(
   'wheel',
   (e) => {

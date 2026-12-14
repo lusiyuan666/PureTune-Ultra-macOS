@@ -1,0 +1,256 @@
+.platform-logo {
+  width: 17px;
+  height: 17px;
+  object-fit: contain;
+  flex: none;
+  vertical-align: middle;
+}
+.song-origin {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  pointer-events: auto;
+}
+.song-origin .platform-logo {
+  width: 15px;
+  height: 15px;
+}
+.source-tabs {
+  display: inline-flex;
+  align-items: stretch;
+  gap: 2px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--hover);
+  padding: 3px;
+  isolation: isolate;
+}
+.source-tabs button {
+  flex: 1 0 auto;
+  min-width: 121px;
+  gap: 7px;
+  height: 31px;
+  justify-content: center;
+  border-radius: 9px;
+  padding: 0 13px;
+  color: var(--soft);
+  font-size: 13px;
+}
+.source-tabs button[aria-pressed='true'] {
+  color: var(--ink);
+  background: var(--panel);
+  box-shadow: 0 1px 4px var(--shadow);
+  font-weight: 600;
+}
+.source-tabs button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.search-sources,
+.list-details {
+  margin: 13px 0;
+  gap: 8px;
+}
+.list-details button {
+  font-size: 12px;
+  min-height: 30px;
+  padding: 5px 12px;
+  border-radius: 16px;
+}
+.list-details .chosen {
+  color: var(--accent);
+}
+.cross-settings .list-setting {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 67px;
+  border-top: 1px solid var(--line);
+  padding: 10px 0;
+}
+.list-setting div {
+  display: grid;
+  min-width: 0;
+  gap: 5px;
+  text-align: left;
+}
+.list-setting strong {
+  font-size: 14px;
+  font-weight: 500;
+}
+.list-setting small,
+.dest-song b,
+.dest-song small,
+#destOptions b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.list-setting button {
+  font-size: 13px;
+  flex: none;
+  padding: 7px 12px;
+  border-radius: 10px;
+  background: var(--hover);
+}
+.list-setting button:enabled:hover {
+  color: var(--accent);
+}
+.list-setting button:disabled {
+  opacity: 0.48;
+  cursor: default;
+}
+dialog:has(#destPanel) {
+  width: min(424px, 86vw);
+  padding: 23px 25px 16px;
+  max-height: 92vh;
+}
+#destPanel {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+}
+#destPanel h2 {
+  margin-bottom: 10px;
+}
+#destPanel .source-tabs {
+  align-self: center;
+}
+.dest-song {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  text-align: left;
+  margin: 0 0 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--hover);
+}
+.dest-song div {
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+}
+.dest-song b {
+  font-size: 14px;
+}
+.fixed-source {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: center;
+  height: 39px;
+}
+.dest-note {
+  height: 34px;
+  line-height: 34px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+#destOptions {
+  display: flex;
+  flex-flow: column nowrap;
+  align-items: stretch;
+  width: 100%;
+  border-block: 1px solid var(--line);
+  height: clamp(120px, 30vh, 240px);
+  margin: 0 auto 8px;
+  padding: 4px 0;
+  overscroll-behavior: contain;
+}
+#destOptions button {
+  display: flex;
+  gap: 10px;
+  flex: none;
+  min-width: 0;
+  align-items: center;
+  padding: 6px 9px;
+  min-height: 43px;
+  justify-content: flex-start;
+  border-radius: 10px;
+}
+#destOptions button:hover {
+  background: var(--hover);
+}
+#destOptions .tiny {
+  width: 31px;
+  height: 31px;
+  border-radius: 7px;
+}
+#destOptions .art svg {
+  margin: 0;
+}
+#destOptions b {
+  font-weight: 500;
+  font-size: 14px;
+}
+#destOptions small {
+  flex: none;
+  margin-left: auto;
+}
+#destOptions p {
+  margin: auto;
+  color: var(--soft);
+}
+.dest-footer {
+  height: 34px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.dest-footer button {
+  color: var(--accent);
+  font-size: 13px;
+}
+@media (max-height: 650px) {
+  #destOptions {
+    height: 145px;
+  }
+  .dest-song {
+    margin-bottom: 9px;
+  }
+}
+
+.source-tabs {
+  position: relative;
+}
+.source-tabs:before {
+  content: '';
+  position: absolute;
+  inset: 3px auto 3px 3px;
+  border-radius: 9px;
+  width: calc(50% - 4px);
+  background: var(--panel);
+  box-shadow: 0 1px 4px var(--shadow);
+  z-index: -1;
+}
+.source-tabs:has(button:last-child[aria-pressed='true']):before {
+  transform: translateX(calc(100% + 2px));
+}
+.source-tabs button[aria-pressed='true'] {
+  background: transparent;
+  box-shadow: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  #destPanel .source-tabs:before {
+    transition: transform 0.23s cubic-bezier(0.16, 0.77, 0.27, 1);
+  }
+  .source-tabs.moving:has(button:last-child[aria-pressed='true']):before {
+    animation: select-right 0.25s cubic-bezier(0.16, 0.77, 0.27, 1);
+  }
+  .source-tabs.moving:has(button:first-child[aria-pressed='true']):before {
+    animation: select-left 0.25s cubic-bezier(0.16, 0.77, 0.27, 1);
+  }
+}
+@keyframes select-right {
+  from {
+    transform: translateX(0);
+  }
+}
+@keyframes select-left {
+  from {
+    transform: translateX(calc(100% + 2px));
+  }
+}

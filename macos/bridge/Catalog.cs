@@ -27,12 +27,18 @@ internal sealed partial class Core
     string? qrKey;
     static bool Likes(PlaylistItem list) => list.IsMine && (list.Source == MusicSource.QQ
         ? list.ExternalKind == 201 || list.ExternalId == "liked" : list.ExternalKind == 5);
-    object[] Lists(IEnumerable<PlaylistItem> items) => items.Select(p =>
+    object[] Lists(IEnumerable<PlaylistItem> items, string? account = null) => items.Select(p =>
     {
         var key = $"{(int)p.Source}/{p.Id}/{p.ExternalId}";
+        if (p.IsMine && p.Id != 0 && !string.IsNullOrEmpty(account))
+        {
+            var owner = new PlaylistOwner(p.Source, account, p.Id);
+            key += "/" + owner.Filename[..16];
+            owners[key] = owner;
+        }
         lists[key] = p;
         return new { key, p.Name, p.Source, cover = p.CoverUrl, p.PlayCountText, p.TrackCount, p.CreatorName,
-            p.IsMine, edit = PlaylistSongEditor.CanEdit(p), likes = Likes(p) };
+            p.IsMine, p.ImportedCount, p.TotalTrackCount, bound = owners.ContainsKey(key), edit = PlaylistSongEditor.CanEdit(p), likes = Likes(p) };
     }).ToArray();
     object[] Albums(IEnumerable<AlbumItem> items) => items.Select(p =>
     {
@@ -97,14 +103,14 @@ internal sealed partial class Core
                     }
                     return Lyrics(await matcher.ResolveAsync(t, source, a.Flag, ct), t, a.Value == 1);
                 }
-                var lines = t.Source == MusicSource.QQ ? await qq.GetLyricsAsync(t.ExternalId, -t.Id) : await net.GetLyricsAsync(t.Id);
+                var lines = t.Source == MusicSource.QQ ? await SharedLyrics(t) : await net.GetLyricsAsync(t.Id);
                 return Lyrics(new(lines, t.Source == MusicSource.QQ ? "QQ 音乐" : "网易云音乐"), t, a.Value == 1);
             case "checkAccess": return await CheckAccess(q);
             case "profile":
                 if (q)
                 {
                     if (qq.HasCookie && !qq.ProfileSyncedThisSession) await qq.LoadProfileAsync();
-                    return new { logged = qq.HasCookie, name = qq.Nickname, avatar = qq.AvatarUrl, badge = qq.VipLabel };
+                    return new { logged = qq.HasCookie && !qq.NeedsLogin, expired = qq.NeedsLogin, name = qq.Nickname, avatar = qq.AvatarUrl, badge = qq.NeedsLogin ? "请重新扫码" : qq.VipLabel };
                 }
                 var user = await net.RefreshUserProfileAsync();
                 return new { logged = user.IsLoggedIn, name = user.Nickname, avatar = user.AvatarUrl, badge = user.VipType > 0 ? "VIP" : "" };
@@ -119,20 +125,28 @@ internal sealed partial class Core
                 if (q)
                 {
                     var poll = a.Flag ? await qq.PollWeChatQrLoginAsync() : await qq.PollQrLoginAsync();
+                    if (poll.Status == QqQrStatus.Success) ResetAccount(source);
                     return new { done = poll.Status == QqQrStatus.Success, failed = poll.Status is QqQrStatus.Expired or QqQrStatus.Failed, poll.Message };
                 }
                 var (code, message) = await net.CheckQrStatusAsync(qrKey ?? "");
+                if (code == 803) ResetAccount(source);
                 return new { done = code == 803, failed = code is 800 or 8821,
                     message = code == 802 ? "已扫码，请在手机上确认" : code == 800 ? "二维码已过期" : message };
             case "logout":
                 if (q) qq.ClearCookie(); else net.Logout();
-                hearts.RemoveWhere(k => k.StartsWith(a.Source + "-"));
-                foreach (var key in lists.Where(p => p.Value.Source == source).Select(p => p.Key).ToArray()) lists.Remove(key);
-                player.InvalidatePreload();
+                ResetAccount(source);
                 return true;
-            case "mine":
-                if (!logged) return Array.Empty<object>();
-                return Lists(q ? await qq.GetUserPlaylistsAsync() : await net.GetUserPlaylistsAsync(net.CurrentUser.UserId));
+            case "mine": return await Mine(source);
+            case "destinations":
+                var owned = await Mine(source);
+                return new { logged = Account(source) != "", lists = owned };
+            case "otherLikes": return await LoadLikes(source, true);
+            case "openList": return await OpenList(a.Key, false);
+            case "syncOrder": return await OpenList(a.Key, true);
+            case "exportLists":
+                var exported = await overlays.ExportAsync(a.Text, owners.DistinctBy(kv => kv.Value).ToDictionary(kv => kv.Value.Filename,
+                    kv => (lists[kv.Key].Name, kv.Value.Playlist)));
+                return new { exported.Lists, exported.Songs };
             case "discover":
                 return Lists(q ? await qq.GetRecommendPlaylistsAsync(14, (int)a.Value)
                     : a.Value == 0 ? await net.GetPersonalizedPlaylistsAsync() : await net.GetTopPlaylistsAsync(14, (int)a.Value - 14));
@@ -167,6 +181,9 @@ internal sealed partial class Core
                 }
                 var suggest=await net.GetSearchSuggestAsync(a.Text);
                 return new {artists=Artists(suggest.Artists.Take(5)),songs=Songs(suggest.Songs.Take(5)),suggest.Keywords};
+            case "searchArtists":
+                if (q) return Artists(await qq.SearchArtistsAsync(a.Text, null, 6, ct));
+                return Artists((await net.GetSearchSuggestAsync(a.Text, ct)).Artists.Take(6));
             case "search":
                 if (a.Text.Trim().Length == 0) return Array.Empty<object>();
                 return Songs(q ? await qq.SearchSongsAsync(a.Text) : await net.SearchSongsAsync(a.Text));
@@ -204,14 +221,10 @@ internal sealed partial class Core
                 return Songs(track.Source == MusicSource.QQ ? await qq.GetAlbumSongsAsync(track.ExternalAlbumId) : (await net.GetAlbumTracksAsync(track.AlbumId)).Tracks);
             case "likes":
                 if (a.Source == 2) return Songs((await library.LoadAsync()).Where(s => hearts.Contains(Key(s))));
-                if (!logged) return Array.Empty<object>();
-                var liked = q ? await qq.GetPlaylistSongsAsync("liked") :
-                    lists.Values.FirstOrDefault(p => p.Source == source && Likes(p)) is { } list ? await ReadList(list) : [];
-                hearts.RemoveWhere(k => k.StartsWith(a.Source + "-"));
-                hearts.UnionWith(liked.Select(Key));
-                return Songs(liked);
+                return await LoadLikes(source, false);
             case "heart":
                 var h = SongFor(a.Key);
+                if (!h.IsLocal && await EnsureAccount(h.Source) == "") throw new UserError("请先登录歌曲所属的音乐平台");
                 bool ok = h.IsLocal || (h.Source == MusicSource.QQ ? await qq.SetSongLikedAsync(-h.Id, 0, a.Flag) : await net.ToggleLikeSongAsync(h.Id, a.Flag));
                 if (!ok) throw new UserError("未能更新喜欢状态，请确认登录后重试");
                 if (a.Flag) hearts.Add(a.Key); else hearts.Remove(a.Key);
@@ -220,21 +233,8 @@ internal sealed partial class Core
             case "create":
                 if (!logged || string.IsNullOrWhiteSpace(a.Text)) return false;
                 return (q ? await qq.CreatePlaylistAsync(a.Text.Trim()) : await net.CreatePlaylistAsync(a.Text.Trim())) > 0;
-            case "edit":
-                var change = SongFor(a.Key);
-                var editor = new PlaylistSongEditor(p => ReadList(p, true, change.Id), (p, s, add) => p.Source == MusicSource.QQ
-                    ? qq.ChangePlaylistSongAsync(p, s, add) : net.ChangePlaylistSongAsync(p.Id, s.Id, add), (_, _) => {});
-                string result = await editor.EditAsync(change, a.From == "" ? null : lists[a.From], a.To == "" ? null : lists[a.To]);
-                return new { editor.Confirmed, message = result };
-            case "reorder":
-                var pl = lists[a.Key];
-                if (pl.Source != MusicSource.Netease || !PlaylistSongEditor.CanEdit(pl)) return false;
-                var before = a.Keys.Select(k => SongFor(k).Id).ToList();
-                var after = before.ToList();
-                long moving = SongFor(a.From).Id;
-                if (!after.Remove(moving)) return false;
-                after.Insert((int)a.Value, moving);
-                return await net.ReorderPlaylistAsync(pl.Id, before.ToArray(), after.ToArray());
+            case "edit": return await EditList(a);
+            case "reorder": return await Reorder(a);
             default: return await Playback(op, a);
         }
     }

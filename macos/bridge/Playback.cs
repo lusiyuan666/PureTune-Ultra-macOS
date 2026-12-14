@@ -36,7 +36,7 @@ internal sealed partial class Core
     {
         var key = Key(t);
         tracks[key] = t;
-        return new { key, t.Source, t.Name, t.Artists, t.ArtistList, t.Album, t.DurationMs, t.Fee,
+        return new { key, t.Source, t.IsImported, t.Name, t.Artists, t.ArtistList, t.Album, t.DurationMs, t.Fee,
             cover = t.IsLocal ? "pure-art://cover/" + key : t.CoverUrl,
             liked = hearts.Contains(key), format = t.IsLocal ? Path.GetExtension(t.LocalFilePath).TrimStart('.').ToUpperInvariant() : "" };
     }
@@ -125,29 +125,7 @@ internal sealed partial class Core
             string file = ext == "NCM" ? await ncm.GetPlayableFileAsync(t.LocalFilePath, ct) : t.LocalFilePath;
             return (file, true, ext);
         }
-        var quality = preference[(int)t.Source];
-        if (t.Source == MusicSource.QQ)
-        {
-            var (url, actual, error) = await qq.GetSongUrlAsync(t.ExternalId, quality, t.MediaMid, ct);
-            if (!string.IsNullOrEmpty(url) && PlaybackPreparation.IsQqCdnUrl(url))
-                return (url, false, actual?.ToBadgeText(t.Source) ?? "QQ 音乐");
-            if (match && !string.IsNullOrWhiteSpace(t.Name))
-            {
-                // Only an independently playable, same-recording result is eligible.
-                var candidates = await net.SearchSongsAsync($"{t.Name} {t.PrimaryArtistName}".Trim(), 8, ct);
-                foreach (var alternative in candidates.Select(song => (song, score: LocalLyricsMatcher.Score(t, song)))
-                    .Where(pair => pair.score >= 0).OrderByDescending(pair => pair.score).Take(3))
-                {
-                    var found = await net.GetSongUrlAsync(alternative.song.Id, preference[0], ct);
-                    if (!string.IsNullOrWhiteSpace(found.Url))
-                        return (found.Url, false, "网易云 · " + (AudioQualityExtensions.FromApiLevel(found.Level)?.ToBadgeText() ?? "匹配版本"));
-                }
-            }
-            throw new UserError(error ?? "未能获取播放地址，请检查 QQ 音乐登录状态和播放权限");
-        }
-        var (address, level, _) = await net.GetSongUrlAsync(t.Id, quality, ct);
-        if (string.IsNullOrEmpty(address)) throw new UserError("暂无可用音源，请检查网易云登录状态和播放权限");
-        return (address, false, AudioQualityExtensions.FromApiLevel(level)?.ToBadgeText() ?? "网易云音乐");
+        return await ResolveOnline(t, ct, match);
     }
     int revision;
     async Task Prefetch(TrackItem t)
@@ -202,7 +180,7 @@ internal sealed partial class Core
             {
                 if (!switching) Record(t);
                 qualities[Key(t)] = next.Label;
-                if (next.Label.StartsWith("网易云 ·")) Notice("当前为网易云音乐匹配版本");
+                if (next.Label.Contains(" · 补全")) Notice("智能音源补全 · " + next.Label.Split(" · ")[0] + "播放");
             }
             else Notice("音频无法播放，请检查文件格式、权限和输出设备");
             return ok;
@@ -218,11 +196,10 @@ internal sealed partial class Core
             case "state": return new { state = State(), queue = Songs(player.Queue), hearts };
             case "recent": return Songs(recent);
             case "fade": player.PauseFadeMs=Math.Clamp((int)a.Value,0,1000); return true;
-            case "chorus":
-                var entry=SongFor(a.Key);
-                if (entry.Source != MusicSource.Netease || entry.Id<=0) return null;
-                var chorus=await net.GetSongChorusAsync(entry.Id);
-                return chorus is { } part ? new {start=part.StartMs/1000d,end=part.EndMs/1000d} : null;
+            case "smartSource":
+                if (smartSource != a.Flag) { smartSource = a.Flag; InvalidateSources(); }
+                return smartSource;
+            case "chorus": return await Chorus(a.Key);
             case "select":
                 var t = SongFor(a.Key);
                 if (a.Keys.Length > 0)
@@ -289,6 +266,7 @@ internal sealed partial class Core
     {
         Save();
         Cancel();
+        chorusLookup?.Cancel();
         player.Dispose();
         ncm.Dispose();
         net.Dispose();

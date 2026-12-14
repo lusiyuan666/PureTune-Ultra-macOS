@@ -1004,7 +1004,13 @@ public class NeteaseApiClient : IDisposable
         return list;
     }
 
-    public async Task<List<TrackItem>> GetPlaylistTracksAsync(long playlistId, CancellationToken ct = default, bool requireComplete = false)
+    public Task<List<TrackItem>> GetPlaylistTracksAsync(long playlistId, CancellationToken ct = default, bool requireComplete = false)
+        => ReadPlaylistTracksAsync(playlistId, ct, requireComplete, 0);
+
+    internal Task<List<TrackItem>> ReadOwnedOrderAsync(long playlistId, bool liked, CancellationToken ct)
+        => ReadPlaylistTracksAsync(playlistId, ct, true, liked ? 5 : 0);
+
+    private async Task<List<TrackItem>> ReadPlaylistTracksAsync(long playlistId, CancellationToken ct, bool requireComplete, int expectedKind)
     {
         using var doc = await PostWeApiAsync("/weapi/v6/playlist/detail", new { id = playlistId, n = 1000, s = 8 }, ct);
         if (!doc.RootElement.TryGetProperty("playlist", out var pl))
@@ -1016,8 +1022,8 @@ public class NeteaseApiClient : IDisposable
         {
             if (!CurrentUser.IsLoggedIn || !pl.TryGetProperty("id", out var id) || id.GetInt64() != playlistId ||
                 !pl.TryGetProperty("userId", out var owner) || owner.GetInt64() != CurrentUser.UserId ||
-                !pl.TryGetProperty("specialType", out var kind) || kind.GetInt32() != 0)
-                throw new InvalidDataException("仅支持自己的普通歌单");
+                !pl.TryGetProperty("specialType", out var kind) || kind.GetInt32() != expectedKind)
+                throw new InvalidDataException("无法确认歌单所属账号或类型");
             if (!pl.TryGetProperty("trackIds", out var entries) || entries.ValueKind != JsonValueKind.Array ||
                 !pl.TryGetProperty("trackCount", out var count) || count.GetInt32() != entries.GetArrayLength())
                 throw new InvalidDataException("无法核对歌单曲目");
@@ -1033,6 +1039,11 @@ public class NeteaseApiClient : IDisposable
             }
         }
 
+        if (requireComplete && (trackIds.Count != pl.GetProperty("trackCount").GetInt32() ||
+            trackIds.Any(id => id <= 0) || trackIds.Distinct().Count() != trackIds.Count ||
+            (trackIds.Count == 0 && pl.TryGetProperty("tracks", out var raw) &&
+             raw.ValueKind == JsonValueKind.Array && raw.GetArrayLength() != 0)))
+            throw new InvalidDataException("平台返回的曲目清单不完整");
         if (trackIds.Count == 0 && pl.TryGetProperty("tracks", out var directTracks) && directTracks.ValueKind == JsonValueKind.Array)
         {
             var direct = new List<TrackItem>();
@@ -1064,19 +1075,22 @@ public class NeteaseApiClient : IDisposable
         }).ToList();
 
         var batchResults = await Task.WhenAll(batchTasks);
-        if (requireComplete && batchResults.Sum(b => b.Count) != trackIds.Count)
-            throw new InvalidDataException("歌单未加载完整");
+        // Always display the order supplied by trackIds. Public lists may omit
+        // unavailable entries. Any write or order reset requires a complete read.
+        var tracksById = new Dictionary<long, TrackItem>(trackIds.Count);
+        foreach (var song in batchResults.SelectMany(batch => batch))
+            if (!tracksById.TryAdd(song.Id, song) && requireComplete)
+                throw new InvalidDataException("平台返回了重复歌曲");
+        if (requireComplete && (!CurrentUser.IsLoggedIn || CurrentUser.UserId != pl.GetProperty("userId").GetInt64() ||
+            tracksById.Count != trackIds.Count || !trackIds.All(tracksById.ContainsKey)))
+            throw new InvalidDataException("无法核对歌单顺序");
         var result = new List<TrackItem>(trackIds.Count);
-        int index = 1;
-        foreach (var part in batchResults)
+        foreach (var id in trackIds)
         {
-            foreach (var t in part)
-            {
-                t.Index = index++;
-                result.Add(t);
-            }
+            if (!tracksById.Remove(id, out var song)) continue;
+            song.Index = result.Count + 1;
+            result.Add(song);
         }
-
         return result;
     }
 
@@ -1336,20 +1350,39 @@ public class NeteaseApiClient : IDisposable
     }
 
     // Check ownership, complete membership and the exact starting order before replacing it.
-    internal async Task<bool> ReorderPlaylistAsync(long id, long[] before, long[] after, CancellationToken ct = default)
+    // Never post mixed IDs, partial lists, or a change based on another account's stale view.
+    internal async Task<bool> ReorderPlaylistAsync(long id, long[] before, long[] after,
+        CancellationToken ct = default)
     {
-        if (id <= 0 || !CurrentUser.IsLoggedIn || before.Length < 2 || before.Any(i => i <= 0) ||
-            before.Distinct().Count() != before.Length || !before.Order().SequenceEqual(after.Order())) return false;
-        var original = await GetPlaylistTracksAsync(id, ct, requireComplete: true);
-        if (!before.SequenceEqual(original.Select(t => t.Id))) return false;
+        var owner = CurrentUser.UserId;
+        long revision = SessionRevision;
+        if (owner <= 0 || id <= 0 || before.Length < 2 ||
+            before.Any(i => i <= 0) || before.Distinct().Count() != before.Length ||
+            !before.Order().SequenceEqual(after.Order())) return false;
+
+        async Task<bool> Matches(long[] ids)
+        {
+            // Only the ordered IDs are needed, not a second download of every track's metadata.
+            using var detail = await PostWeApiAsync("/weapi/v6/playlist/detail", new { id, n = 1000, s = 8 }, ct)
+                .ConfigureAwait(false);
+            if (revision != SessionRevision || owner != CurrentUser.UserId ||
+                !detail.RootElement.TryGetProperty("playlist", out var p) ||
+                ReadLong(p, "id") != id || ReadLong(p, "userId") != owner ||
+                !p.TryGetProperty("specialType", out var kind) || kind.GetInt32() != 0 ||
+                ReadInt(p, "trackCount") != ids.Length ||
+                !p.TryGetProperty("trackIds", out var tracks) || tracks.GetArrayLength() != ids.Length) return false;
+            return tracks.EnumerateArray().Select(t => ReadLong(t, "id")).SequenceEqual(ids);
+        }
+
+        if (!await Matches(before) || revision != SessionRevision || owner != CurrentUser.UserId) return false;
         using var doc = await PostWeApiAsync("/weapi/playlist/manipulate/tracks",
             new { op = "update", pid = id, trackIds = JsonSerializer.Serialize(after), imme = "true" }, ct);
         if (ReadInt(doc.RootElement, "code") != 200) return false;
         for (int i = 0; i < 3; ++i)
         {
             if (i > 0) await Task.Delay(350 * i, ct);
-            var result = await GetPlaylistTracksAsync(id, ct, requireComplete: true);
-            if (after.SequenceEqual(result.Select(t => t.Id))) return true;
+            if (revision != SessionRevision || owner != CurrentUser.UserId) return false;
+            if (await Matches(after)) return true;
         }
         return false;
     }
@@ -1696,7 +1729,11 @@ public class NeteaseApiClient : IDisposable
         var result = await FetchSongUrlCoreAsync(songId, quality, ct);
         if (result.Url != null)
         {
-            try { await _audioPolicy.ValidateAsync(new Uri(result.Url), ct); }
+            try
+            {
+                var route = await _audioPolicy.PlaybackRouteAsync(new Uri(result.Url), ct);
+                result.Url = route.Uri.AbsoluteUri;
+            }
             catch (Exception error) when (!ct.IsCancellationRequested &&
                 error is HttpRequestException or System.Net.Sockets.SocketException or OperationCanceledException)
             {
@@ -2079,5 +2116,6 @@ public class NeteaseApiClient : IDisposable
     {
         _http.Dispose();
         _audioHttp.Dispose();
+        _audioPolicy.Dispose();
     }
 }

@@ -1,0 +1,66 @@
+// Public metadata only. Does not read the installed app's profile or change any playlists.
+const { spawn } = require('node:child_process')
+const fs = require('node:fs'),
+  os = require('node:os'),
+  path = require('node:path')
+const assert = require('node:assert/strict')
+const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'pt-online-'))
+const proc = spawn(process.env.CORE || '.build/core/PureTuneCore', ['--data-dir', profile], {
+  stdio: ['pipe', 'pipe', 'inherit'],
+})
+const pending = new Map()
+let seq = 0
+require('node:readline')
+  .createInterface({ input: proc.stdout })
+  .on('line', (line) => {
+    const m = JSON.parse(line)
+    if (pending.has(m.id)) {
+      const finish = pending.get(m.id)
+      pending.delete(m.id)
+      finish(m)
+    }
+  })
+function request(op, args = {}) {
+  return new Promise((resolve, reject) => {
+    const id = ++seq
+    const timeout = setTimeout(() => reject(new Error('timeout ' + op)), 40000)
+    pending.set(id, (m) => {
+      clearTimeout(timeout)
+      if (m.error) reject(Error(m.error))
+      else resolve(m.data)
+    })
+    proc.stdin.write(JSON.stringify({ id, op, args }) + '\n')
+  })
+}
+async function run() {
+  const samples = []
+  for (const text of ['晴天 周杰伦', '小幸运 田馥甄', 'Drag Me Down', '稻香 周杰伦', '光年之外 邓紫棋']) {
+    const [qq, net] = await Promise.all([1, 0].map((source) => request('search', { text, source })))
+    assert(qq.length && net.length)
+    assert(qq.every((t) => t.source === 1) && net.every((t) => t.source === 0))
+    const q = qq.find((t) => t.durationMs > 90000)
+    if (q) samples.push(q)
+  }
+  const methods = {}
+  for (const item of samples) {
+    const result = await request('chorus', { key: item.key })
+    const type = result?.reason || '无可靠标记'
+    methods[type] = (methods[type] || 0) + 1
+    if (result) assert(result.start > 1 && result.start < item.durationMs / 1000 - 2)
+  }
+  console.log('PASS searches on both providers, QQ marker sample', samples.length, methods)
+  assert(samples.length >= 3 && Object.keys(methods).some((m) => m !== '无可靠标记'))
+  const stale = request('chorus', { key: samples[0].key })
+  await request('chorus', { key: '' })
+  await stale
+  assert.equal(await request('smartSource', { flag: false }), false)
+  assert.equal(await request('smartSource', { flag: true }), true)
+  console.log('PASS smart source switch, clear during metadata query')
+}
+proc.once('exit', () => fs.rmSync(profile, { force: true, recursive: true }))
+run()
+  .catch((e) => {
+    console.error(e.message)
+    process.exitCode = 1
+  })
+  .finally(() => proc.stdin.end('quit\n'))

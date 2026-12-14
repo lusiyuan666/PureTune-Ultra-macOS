@@ -297,7 +297,7 @@ function menus() {
   app.setAboutPanelOptions({
     applicationName: title,
     applicationVersion: app.getVersion(),
-    version: '5',
+    version: '6',
     copyright: '© 2026 i-han9 · Ultra by lusiyuan666',
     credits: 'PureTune · MIT\nBASS © Un4seen Developments Ltd.\nQRC © Jixun Wu · Lucide icons',
   })
@@ -399,7 +399,7 @@ async function checkAccount(source) {
   send('notice', text)
 }
 const allowed = new Set(
-  'suggest recent stats bio collect albumSaved fade chorus state local forget lyrics profile qr poll logout mine discover charts new daily radio cloud collection rank search list artist follow album likes heart create edit reorder select toggle previous next seek volume mode exclusive spectrum quality append soon move remove clear'.split(
+  'searchArtists smartSource destinations openList otherLikes syncOrder suggest recent stats bio collect albumSaved fade chorus state local forget lyrics profile qr poll logout mine discover charts new daily radio cloud collection rank search list artist follow album likes heart create edit reorder select toggle previous next seek volume mode exclusive spectrum quality append soon move remove clear'.split(
     ' ',
   ),
 )
@@ -556,6 +556,22 @@ ipcMain.handle('invoke', async (e, op, a) => {
       filters: op === 'files' ? [{ name: '音乐文件', extensions: audioTypes }] : [],
     })
     return res.canceled ? null : rpc('import', { keys: res.filePaths })
+  }
+  if (op === 'exportLists') {
+    const result = await dialog.showSaveDialog(main, {
+      title: '导出跨平台歌单备份',
+      defaultPath: path.join(
+        app.getPath('documents'),
+        'PureTune-跨平台歌单-' + new Date().toISOString().slice(0, 10) + '.json',
+      ),
+      filters: [{ name: '歌单备份', extensions: ['json'] }],
+      properties: ['createDirectory', 'showOverwriteConfirmation'],
+    })
+    if (result.canceled || !result.filePath) return null
+    const output = path.resolve(result.filePath)
+    if (!output.endsWith('.json') || output.startsWith(path.resolve(home) + path.sep))
+      throw Error('请在应用数据目录以外选择 JSON 文件')
+    return rpc('exportLists', { text: output })
   }
   if (op === 'confirm') {
     const ans = await dialog.showMessageBox(main, {

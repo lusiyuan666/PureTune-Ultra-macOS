@@ -35,10 +35,11 @@
 :root[data-palette='Carbon'] {
   --accent: #4f75ff;
 }
-:root[data-palette='WarmSand'] {
-  --accent: #b86b35;
-  --ink: #1c1b19;
-  --panel: #faf9f6ef;
+:root[data-palette='DynamicLight'] {
+  --ink: #171721;
+  --soft: #505262;
+  --panel: #ffffffd9;
+  --accent: #d63350;
 }
 :root[data-palette='Carbon'] body {
   background: #1c1c1e;
@@ -46,8 +47,14 @@
 :root[data-palette='PureBlack'] body {
   background: #000;
 }
-:root[data-palette='WarmSand'] body {
-  background: linear-gradient(#faf9f6, #f6f4f0);
+:root[data-palette='DynamicLight'] body {
+  background: linear-gradient(
+    154deg,
+    #fff,
+    color-mix(in srgb, var(--art-primary) 12%, white) 40%,
+    color-mix(in srgb, var(--art-secondary) 16%, white) 75%,
+    #fff
+  );
 }
 :root:is([data-palette='RosePaper'], [data-palette='Porcelain']) body {
   background: linear-gradient(#fff, #fafafa);

@@ -30,17 +30,30 @@ async function run() {
     exec('/usr/bin/ditto', ['--norsrc', '--noextattr', path.resolve(src, '../../..'), appPath])
     const file = path.join(appPath, 'Contents/Resources/app/package.json')
     const pkg = JSON.parse(fs.readFileSync(file))
-    pkg.version = '1.2.12'
-    fs.writeFileSync(file, JSON.stringify(pkg))
-    exec('/usr/bin/plutil', [
-      '-replace',
-      'CFBundleShortVersionString',
-      '-string',
-      pkg.version,
-      path.join(appPath, 'Contents/Info.plist'),
-    ])
-    exec('/usr/bin/codesign', ['-fs', '-', '--deep', appPath], { stdio: 'pipe' })
+    if (process.env.UPDATE_ORIGINAL === '1') {
+      assert.equal(pkg.version, '1.2.13')
+      exec('/usr/bin/codesign', ['--verify', '--deep', '--strict', appPath])
+      console.log('PASS original signed application', pkg.version)
+    } else {
+      pkg.version = '1.2.13'
+      fs.writeFileSync(file, JSON.stringify(pkg))
+      exec('/usr/bin/plutil', [
+        '-replace',
+        'CFBundleShortVersionString',
+        '-string',
+        pkg.version,
+        path.join(appPath, 'Contents/Info.plist'),
+      ])
+      exec('/usr/bin/codesign', ['-fs', '-', '--deep', appPath], { stdio: 'pipe' })
+    }
   }
+  // Test manual checks independently of the three-second startup prompt.
+  // A slow app launch can otherwise put the automatic modal over Settings.
+  fs.mkdirSync(path.join(profile, 'Updates'), { recursive: true })
+  fs.writeFileSync(
+    path.join(profile, 'Updates/preferences.json'),
+    JSON.stringify({ automatic: true, stable: { attempted: Date.now() } }),
+  )
   const app = await _electron.launch({
     executablePath: live ? src : exe,
     args: ['--user-data-dir=' + profile],
