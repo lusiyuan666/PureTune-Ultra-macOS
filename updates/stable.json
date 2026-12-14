@@ -1,0 +1,4 @@
+{
+  "payload": "{\"product\":\"com.lusiyuan666.puretune.ultra\",\"arch\":\"arm64\",\"version\":\"1.2.13\",\"channel\":\"stable\",\"notes\":\"- 在「设置 → 版本与更新」或应用菜单中检查更新，查看新版本说明，在同一窗口一键下载、安装并重启。\\n- 支持稳定版和测试版，默认接收稳定版。自动检查可以关闭，启动后延迟 3 秒，每个通道 24 小时内最多自动检查一次。可稍后提醒或跳过指定版本。\\n- 下载显示进度、速度和预计剩余时间。暂停后可继续下载，服务器不支持续传时从头下载。\\n- 更新前验证清单签名、安装包大小、SHA-256、应用标识、版本及签名完整性。通过检查后替换应用，保留账号、曲库、播放队列和设置。新版启动失败时尝试恢复旧版。\\n- 从 1.2.12 或更早版本升级，需要先下载安装一次 1.2.13。以后可直接在应用内升级。\",\"publishedAt\":\"2026-12-14T12:25:56.090Z\",\"size\":169831427,\"sha256\":\"7e992985de4cb6a434cf61a9bd3898ee91cb271fd412f4bdcbd76f2515b24bde\"}",
+  "signature": "cerbfCOtkpBHdt9EG6ta/qQPDb7eZShHVonl7/PZHXGtCuvdbToqsHn3zRnJHYB3fwJlhnU+xNVmNPnMqX1NAg=="
+}

@@ -16,6 +16,8 @@ cp package.json "$RES/app/"
 ditto --norsrc --noextattr .build/core "$RES/core"
 rm -f "$RES/core/"*.pdb
 cp .build/NowPlaying.node .build/App.icns "$RES/"
+swiftc -O -target arm64-apple-macos13.0 bridge/UpdateHelper.swift -o "$RES/UpdateHelper"
+codesign -f -s - "$RES/UpdateHelper"
 cp ../LICENSE ../LICENSE.qrc "$VENDOR"/bass*.txt "$RES/licenses/"
 cp "$VENDOR"/electron/LICENSE "$RES/licenses/Electron-LICENSE"
 cp "$VENDOR"/electron/LICENSES.chromium.html "$RES/licenses/"

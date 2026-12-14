@@ -4,9 +4,11 @@
 
 ## 下载与安装
 
-**[下载 PureTune Ultra 1.2.12 · macOS 安装包（DMG）](https://github.com/lusiyuan666/PureTune-Ultra-macOS/releases/download/v1.2.12/PureTune-Ultra-1.2.12-macOS-arm64.dmg)**　[版本说明与校验值](https://github.com/lusiyuan666/PureTune-Ultra-macOS/releases/tag/v1.2.12) · [全部版本](https://github.com/lusiyuan666/PureTune-Ultra-macOS/releases)
+**[下载 PureTune Ultra 1.2.13 · macOS 安装包（DMG）](https://github.com/lusiyuan666/PureTune-Ultra-macOS/releases/download/v1.2.13/PureTune-Ultra-1.2.13-macOS-arm64.dmg)**　[版本说明与校验值](https://github.com/lusiyuan666/PureTune-Ultra-macOS/releases/tag/v1.2.13) · [全部版本](https://github.com/lusiyuan666/PureTune-Ultra-macOS/releases)
 
 适用于 **Apple 芯片（M 系列）和 macOS 13 或更新版本**。打开 DMG，将「PureTune Ultra」拖入「应用程序」。升级前请先按 ⌘Q 退出旧版。安装包已包含运行环境，无需另装开发工具。
+
+**已安装 1.2.13 或更高版本**　打开「设置 → 版本与更新 → 检查更新」，或点菜单栏「PureTune Ultra → 检查更新…」。有新版本时，阅读更新说明后点「一键升级」，应用会下载、校验并重新打开。旧版本用户需先手动安装一次本版。
 
 > 安装包使用本机临时签名，尚未经过 Apple Developer ID 签名和公证。macOS 可能阻止打开。请从本仓库的 Releases 下载，并核对该版本的 SHA-256。
 

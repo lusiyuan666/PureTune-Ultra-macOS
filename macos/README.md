@@ -2,7 +2,7 @@
 
 这是 [PureTune Ultra for macOS](https://github.com/lusiyuan666/PureTune-Ultra-macOS) 的应用目录。感谢 [@i-han9](https://github.com/i-han9) 开源 [PureTune](https://github.com/i-han9/PureTune)。原作、Ultra 与社区贡献者的署名和许可说明见[仓库首页](../README.md)。
 
-本次 Mac 修订 4 的逐页对照、测试方法和平台差异记录在[功能对照](PARITY.md)。
+本次 Mac 修订 5 的逐页对照、测试方法和平台差异记录在[功能对照](PARITY.md)。
 
 ## 安装与使用
 
@@ -48,7 +48,29 @@ pnpm install --frozen-lockfile --ignore-scripts
 pnpm build
 ```
 
-产物为 `artifacts/PureTune Ultra.app` 和 `artifacts/PureTune-Ultra-1.2.12-macOS-arm64.dmg`。开发运行可执行 `pnpm start`。开发与正式应用默认使用相同数据目录，建议回归测试使用下方独立配置。
+产物为 `artifacts/PureTune Ultra.app` 和 `artifacts/PureTune-Ultra-1.2.13-macOS-arm64.dmg`。开发运行可执行 `pnpm start`。开发与正式应用默认使用相同数据目录，建议回归测试使用下方独立配置。
+
+## 更新应用
+
+首次从 1.2.12 或更早版本升级时，请手动安装一次 1.2.13。之后在「设置 → 版本与更新」或菜单栏「PureTune Ultra → 检查更新…」中查看更新说明并一键升级。下载可暂停和继续。安装会退出并重新打开播放器，请先完成手头操作。请从可写的本地「应用程序」目录运行。无法替换时可点「手动下载」。
+
+默认选择稳定版。启用自动检查时，启动 3 秒后会向本仓库查询更新，每个通道在 24 小时内最多自动检查一次，手动检查不受此限制。检查只读取公开版本信息，不上传账号、歌曲、歌单或播放记录。测试版通道也会接收较新的稳定版。切换通道不会降级。「稍后提醒」延后一天，「跳过此版本」只对该通道的自动提醒生效。只有点击升级才会下载安装包。
+
+## 维护者发布更新
+
+安装包版本、变更说明和签名清单必须一致。客户端只信任内置 Ed25519 公钥，先验签，再校验 DMG 长度和 SHA-256，核对包标识、版本与代码签名完整性。在同一卷暂存并交换应用。若替换后的进程退出且没有完成启动确认，原生助手会尝试换回原版并重新打开。更新清单签名独立于 Apple Developer ID 和公证。
+
+1. 更新 `package.json`、核心项目版本、构建号和界面版本，在根目录 `CHANGELOG.md` 顶部写入新版本说明。运行 `pnpm build` 并验证产物。
+2. 在持有原签名密钥的发布 Mac 上运行下列命令。签名工具从当前用户的钥匙串读取私钥。仅在工具缺失时编译。请保管好原密钥，换用新密钥签名后，已安装的客户端会拒绝清单。
+
+```bash
+mkdir -p .build/tools
+test -x .build/tools/update-key || swiftc -O scripts/update-key.swift -o .build/tools/update-key
+node scripts/release-feed.cjs stable
+```
+
+3. 稳定版用 `v<版本号>` 打标签。在 GitHub Releases 附上 `artifacts/` 中的 DMG、同名 `.sha256` 和 `update-macos.json`，设为最新正式版。将签名后的 `updates/stable.json` 提交到主分支作为备用来源。
+4. 发布测试版时使用 `x.y.z-beta.N` 版本和 `node scripts/release-feed.cjs beta`。将对应 DMG 和校验文件附在预发布版本中，更新主分支的 `updates/beta.json`，保持稳定版来源不变。没有独立测试版时，测试通道可指向同一稳定包。
 
 ## 回归验证
 
@@ -58,11 +80,15 @@ export PURETUNE_EXE="$PWD/artifacts/PureTune Ultra.app/Contents/MacOS/PureTune U
 export CORE="$PWD/artifacts/PureTune Ultra.app/Contents/Resources/core/PureTuneCore"
 pnpm verify
 pnpm verify:immersive
+node tests/update-rollback.cjs
+UPDATE_LIVE=1 pnpm verify:updates
 LIVE=1 pnpm verify:pages
 COUNT=3000 pnpm verify:lists
 LINES=18000 pnpm verify:lyrics
 node tests/qr.cjs
 ```
+
+`UPDATE_LIVE=1 pnpm verify:updates` 使用独立配置检查已发布的两个通道。在发布机上，`pnpm verify:updates` 使用与本地签名清单对应的 DMG 和临时旧版本副本测试下载、暂停续传、应用替换与重启。发布后用 `UPDATE_PUBLIC_UPGRADE=1 pnpm verify:updates` 让临时副本直接从 GitHub 下载。1.2.12 原版没有更新器，测试副本仅为模拟旧版本号。`node tests/update-rollback.cjs` 用两个临时应用测试启动失败后恢复旧版。
 
 `pnpm verify:immersive` 在常规窗口、小窗口、纯享封面和原生全屏中测量下沉及复位距离，并检查队列与动画中途唤醒。
 

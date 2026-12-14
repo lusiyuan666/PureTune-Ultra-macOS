@@ -1,13 +1,14 @@
 {
   "name": "puretune-ultra-mac",
   "productName": "PureTune Ultra",
-  "version": "1.2.12",
+  "version": "1.2.13",
   "private": true,
   "main": "app/main.cjs",
   "scripts": {
     "build": "bash scripts/package.sh",
     "start": "bash scripts/start.sh",
     "test": "node --test tests/*.test.cjs",
+    "verify:updates": "node tests/updates.cjs",
     "verify": "node tests/smoke.cjs",
     "preview": "node tests/preview.cjs",
     "verify:lists": "node tests/lists.cjs",

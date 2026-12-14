@@ -1,0 +1,173 @@
+/* Match the existing glass controls; the footer slot never changes height. */
+.update-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.update-row em {
+  flex: 1;
+}
+.update-icon {
+  width: 44px;
+  height: 44px;
+  object-fit: contain;
+}
+.update-title {
+  display: grid;
+  gap: 3px;
+}
+.update-title strong {
+  font-size: 16px;
+}
+.update-title strong span {
+  font-weight: 500;
+  color: var(--soft);
+  font-size: 13px;
+  margin-left: 4px;
+}
+#updateCard {
+  padding: 16px 19px 12px;
+  gap: 5px;
+}
+#updateCard .accent {
+  min-width: 113px;
+  justify-content: center;
+}
+.update-channel {
+  min-height: 47px;
+  border-top: 1px solid var(--line);
+  margin-top: 9px;
+  padding-top: 6px;
+}
+.update-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  background: var(--hover);
+  padding: 3px;
+  border-radius: 11px;
+  border: 1px solid var(--line);
+}
+.update-tabs button {
+  border-radius: 8px;
+  min-height: 25px;
+  padding: 2px 15px;
+  font-size: 12px;
+  background: transparent;
+}
+.update-tabs button[aria-pressed='true'] {
+  background: var(--panel);
+  box-shadow: 0 1px 4px var(--shadow);
+  font-weight: 600;
+}
+.update-tabs button:disabled {
+  opacity: 0.72;
+}
+.update-tabs button:enabled:hover {
+  color: var(--accent);
+}
+.update-strip {
+  height: 25px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.update-strip small {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.update-strip progress {
+  width: 110px;
+  margin-left: auto;
+  flex: none;
+}
+#updateCard progress,
+#updateWindow progress {
+  accent-color: var(--accent);
+  height: 8px;
+}
+dialog:has(#updateWindow) {
+  width: min(484px, 85vw);
+  padding: 24px 27px;
+  border-radius: 24px;
+  max-height: 90vh;
+}
+#updateWindow .update-icon {
+  width: 60px;
+  height: 60px;
+  display: block;
+  margin: 0 auto 7px;
+}
+#updateWindow h2 {
+  margin: 0 0 5px;
+}
+#updateVersion,
+#updateDetail {
+  display: block;
+  font-variant-numeric: tabular-nums;
+}
+#updateWindow .update-tabs {
+  margin: 16px 0;
+}
+#updateStatus {
+  display: block;
+  font-size: 16px;
+  line-height: 1.5;
+}
+#updateInfo {
+  margin: 13px 0 0;
+  text-align: left;
+  background: var(--hover);
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  padding: 13px 15px;
+}
+#updateInfo time {
+  font-size: 12px;
+  color: var(--soft);
+}
+#updateNotes {
+  margin-top: 9px;
+  font-size: 13px;
+  line-height: 1.6;
+  max-height: clamp(64px, 18vh, 160px);
+  overflow: auto;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+#updateProgress {
+  display: block;
+  width: 100%;
+  margin: 14px auto 0;
+}
+#updateDetail:not(:empty) {
+  margin-top: 12px;
+}
+#updateActions:empty {
+  display: none;
+}
+#updateActions {
+  gap: 8px;
+  margin-top: 15px;
+}
+#updateActions button:not(.accent) {
+  color: var(--soft);
+  font-size: 13px;
+}
+#updateActions .accent {
+  min-width: 117px;
+}
+@media (max-height: 670px) {
+  #updateWindow .update-icon {
+    width: 40px;
+    height: 40px;
+  }
+  #updateWindow .update-tabs {
+    margin: 10px auto;
+  }
+  #updateNotes {
+    max-height: 92px;
+  }
+}

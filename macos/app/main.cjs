@@ -54,6 +54,13 @@ let main,
   ready = false,
   files = [],
   lastLine = ''
+const updates = require('./update-manager.cjs').manager({
+  home,
+  current: require('../package.json').version,
+  target: app.isPackaged ? path.resolve(process.execPath, '../../..') : null,
+  notify: (data) => send('update', data),
+  quit: () => app.quit(),
+})
 const checkMode = app.commandLine.hasSwitch('check-account')
 let unlocked = false,
   unlocking
@@ -102,6 +109,11 @@ app.on('activate', focus)
 app.on('window-all-closed', () => {})
 app.on('before-quit', (event) => {
   if (quitting) return
+  if (!updates.closing()) {
+    event.preventDefault()
+    send('notice', '正在验证更新，请稍候')
+    return
+  }
   quitting = true
   if (child && child.exitCode === null && child.stdin.writable) {
     event.preventDefault()
@@ -212,6 +224,7 @@ function menus() {
         label: title,
         submenu: [
           { role: 'about', label: '关于 ' + title },
+          { label: '检查更新…', click: () => command('checkUpdate') },
           hot('设置…', 'Cmd+,', 'settings'),
           { type: 'separator' },
           { role: 'services', label: '服务' },
@@ -284,7 +297,7 @@ function menus() {
   app.setAboutPanelOptions({
     applicationName: title,
     applicationVersion: app.getVersion(),
-    version: '4',
+    version: '5',
     copyright: '© 2026 i-han9 · Ultra by lusiyuan666',
     credits: 'PureTune · MIT\nBASS © Un4seen Developments Ltd.\nQRC © Jixun Wu · Lucide icons',
   })
@@ -397,6 +410,18 @@ ipcMain.handle('drop', (e, keys) => {
 })
 ipcMain.handle('invoke', async (e, op, a) => {
   if (e.sender !== main.webContents || e.senderFrame !== main.webContents.mainFrame) throw Error('未知窗口')
+  if (op === 'update') {
+    if (a.action === 'releases') return shell.openExternal(require('./update-feed.cjs').releases)
+    return updates.act(a.action, a.value)
+  }
+  if (op === 'updateReady') {
+    const token = app.commandLine.getSwitchValue('pt-upgrade')
+    if (/^[0-9a-f-]{36}$/i.test(token)) {
+      fs.writeFileSync(path.join(home, 'Updates', 'ready-' + token), 'ok', { mode: 0o600 })
+    }
+    if (app.isPackaged) updates.start()
+    return token ? 'updated' : app.commandLine.hasSwitch('pt-update-failed') ? 'rollback' : ''
+  }
   if (op === 'ready') {
     if (!ready && app.commandLine.hasSwitch('check-saved') && unlocked) {
       ;(async () => {
@@ -416,6 +441,7 @@ ipcMain.handle('invoke', async (e, op, a) => {
       setImmediate(() => command('play'))
     return {
       ...init,
+      update: updates.view(),
       checkMode,
       startup: app.isPackaged && app.getLoginItemSettings().openAtLogin,
       desktop: !!overlay,
