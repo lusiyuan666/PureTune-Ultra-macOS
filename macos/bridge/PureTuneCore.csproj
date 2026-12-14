@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <DefineConstants>$(DefineConstants);PURETUNE_MAC</DefineConstants>
+    <Root>../../CloudLitePlayer</Root>
+    <S>$(Root)/Services</S>
+    <Version>1.2.11</Version>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="$(Root)/Models/*.cs" />
+    <Compile Include="$(S)/AppPaths.cs;$(S)/DiagnosticLogger.cs;$(S)/PlaybackPreparation.cs;$(S)/AudioPlayerService.cs;$(S)/BassGaplessEngine.cs"/>
+    <Compile Include="$(S)/ColorExtractor.cs;$(S)/LiquidGlassService.cs"/>
+    <Compile Include="$(S)/LocalMusic*.cs;$(S)/LocalArtwork.cs;$(S)/LocalLyricsMatcher.cs;$(S)/NcmAudioService.cs"/>
+    <Compile Include="$(S)/Netease*.cs;$(S)/QQMusicApiClient.cs;$(S)/PlaylistSongEditor.cs;$(S)/QrcDecoder.cs;$(S)/LrcParser.cs;$(S)/LyricSweep.cs"/>
+    <PackageReference Include="ManagedBass" Version="4.0.2"/>
+    <PackageReference Include="ManagedBass.Mix" Version="4.0.2"/>
+    <PackageReference Include="QRCoder" Version="1.6.0"/>
+  </ItemGroup>
+</Project>

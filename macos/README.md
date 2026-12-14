@@ -1,0 +1,80 @@
+# PureTune Ultra for macOS
+
+这是 [PureTune Ultra for macOS](https://github.com/lusiyuan666/PureTune-Ultra-macOS) 的应用目录。感谢 [@i-han9](https://github.com/i-han9) 开源 [PureTune](https://github.com/i-han9/PureTune)。原作、Ultra 与社区贡献者的署名和许可说明见[仓库首页](../README.md)。
+
+本次 Mac 修订 3 的逐页对照、测试方法和平台差异记录在[功能对照](PARITY.md)。
+
+## 安装与使用
+
+构建目标为 macOS 13 或更新版本、Apple 芯片。将磁盘映像中的 PureTune Ultra 拖入「应用程序」。应用内含 Electron、.NET 和音频库，使用时无需另装开发环境。当前安装包使用临时签名，未做 Apple Developer ID 签名和公证。其他 Mac 的系统安全策略可能阻止启动。
+
+- 左下角切换网易云音乐和 QQ 音乐。点头像进入账号页，扫码后可查看「每日推荐」、云端歌单、收藏专辑和听歌排行。未登录时主页优先展示平台新歌。会员音质和在线曲目能否播放取决于服务端、地区和账号权限。
+- 「本地音乐」支持多文件、递归文件夹或直接拖放。移出曲库和清空曲库均保留原文件。本地红心单独保存。支持同名 LRC，匹配在线歌词时会将歌名与歌手发送给音乐平台，自动匹配默认关闭。
+- 主页默认跟随正在播放的封面和系统外观。在「设置 → 设计师配色」可选「流光沉浸」强化深色效果。「玻璃效果强度」控制背景表面的显示强度。无封面时使用默认底色。
+- 点击底部封面或歌名进入沉浸歌词。收起歌词时保留主页和当前歌词，反向切换会从当前透明度继续。仅在歌词页进入全屏时，收起歌词会恢复窗口大小。点击歌词可跳转，滚动浏览后自动回到当前句。译文、音译独立切换，本曲与全局歌词校时步长均为 0.1 秒。逐字信息来自 QRC 或 YRC，缺少逐字时间的歌曲可按行估算。
+- 在歌词页点大封面进入纯享模式，再点一次返回。静置 3.5 秒自动隐藏控件，可在设置中分别关闭。桌面歌词支持沉浸或经典双行、鼠标穿透和最小化自动显示。
+- 侧栏可看当前播放列表和最近播放的 100 首不同歌曲。多选时可用 Shift 连选，⌘A 选中筛选结果。待播清单可以插歌、拖动、移除和指定下一首。歌单编辑会影响真实账号。网易云普通自建歌单在未筛选时可调序，保存前核对原顺序，保存后重新读取。跨歌单移动先确认目标已添加，再移除源歌曲。
+- 默认共享输出。在播放条、待播清单、歌词页或设置启用独占。只有 Core Audio 授予当前进程设备独占权才会显示「独占 · 开」。暂停淡出后释放设备，显示「待机」，恢复播放时重新申请。申请失败会显示提示并尽量保留共享播放。音频跟随设备当前采样率，必要时重采样。可悬停在「独占」查看音源与输出采样率。
+- 关闭窗口后保留播放，可从 Dock 或菜单栏返回。⌘Q 完全退出。登录时后台启动默认关闭。
+
+| 快捷键 | 操作 |
+| --- | --- |
+| ⌘O、⇧⌘O | 添加音乐文件、添加文件夹 |
+| ⌘F、⌘, | 搜索、设置 |
+| ⌘[、⌘] | 页面后退、前进 |
+| 空格、⌘P | 播放或暂停 |
+| ←、→ | 后退或前进 5 秒 |
+| ⌘←、⌘→ | 上一首、下一首 |
+| ⌘↑、⌘↓ | 调高、调低音量 |
+| ⌘L、⇧⌘L、⇧⌘D | 待播、沉浸歌词、桌面歌词 |
+| F11、⌃⌘F、Esc | 切换全屏、切换系统全屏、逐层退出 |
+
+## 工程结构
+
+- `app/main.cjs` 管理窗口、菜单、Dock、Finder、文件选择器、登录启动项、钥匙串及进程生命周期。渲染器使用沙盒、上下文隔离和有限的 preload 接口，按歌曲标识访问本地封面。
+- `app/ui.js`、`app/player.js` 和 CSS 实现桌面交互。`app/lyric-viewport.js` 管理可见歌词行及测量高度，`app/artwork.cjs` 和 `app/ambient.js` 调用与 Windows 共用的取色和氛围表面算法。图标采用 Lucide 和原仓库音源资源。
+- `bridge/PureTuneCore.csproj` 直接编译原仓库中的音源、曲库、歌词、队列和 BASS 混音服务。macOS 适配通过 `PURETUNE_MAC` 与 Windows 输出隔离。播放器通过标准输入输出传递逐行 JSON，不开放控制端口。
+- `bridge/Output.c` 使用 Core Audio HAL Output Audio Unit 拉取浮点混音数据。`bridge/BassOutput.cs` 负责设备切换、占用与释放。`bridge/NowPlaying.m` 对接 macOS 媒体中心和播放命令。
+- 应用数据位于 `~/Library/Application Support/PureTune Ultra`。登录票据使用 AES-GCM 加密，随机密钥由 Electron safeStorage 保护。不要分享此目录。遇到代理返回的 198.18.0.0/15 合成 DNS 地址时，仅对允许的网易云音频 CDN 主机名向 AliDNS 查询公网地址，保留地址检查。该查询不包含歌曲地址、账号或票据。
+
+## 从源码构建
+
+在 Apple 芯片 Mac 上准备 Command Line Tools、.NET 10 SDK、Node.js 24、pnpm 11 与 Python 3。首次构建需要联网。构建脚本按哈希核对 Electron 45.7.0、Node-API 头文件、BASS、BASSmix 和 BASSFLAC。上游若替换了同名压缩包，请核对版本和来源后再更新哈希。
+
+```bash
+git clone https://github.com/lusiyuan666/PureTune-Ultra-macOS.git
+cd PureTune-Ultra-macOS/macos
+pnpm install --frozen-lockfile --ignore-scripts
+pnpm build
+```
+
+产物为 `artifacts/PureTune Ultra.app` 和 `artifacts/PureTune-Ultra-1.2.11-macOS-arm64.dmg`。开发运行可执行 `pnpm start`。开发与正式应用默认使用相同数据目录，建议回归测试使用下方独立配置。
+
+## 回归验证
+
+```bash
+pnpm test
+export PURETUNE_EXE="$PWD/artifacts/PureTune Ultra.app/Contents/MacOS/PureTune Ultra"
+export CORE="$PWD/artifacts/PureTune Ultra.app/Contents/Resources/core/PureTuneCore"
+pnpm verify
+LIVE=1 pnpm verify:pages
+COUNT=3000 pnpm verify:lists
+LINES=18000 pnpm verify:lyrics
+node tests/qr.cjs
+```
+
+`pnpm verify:lists` 生成一首 32 位歌手的合唱和一首超长歌手名的曲目，检查行高、完整名单、滚动、定位以及缩小窗口后的显示。`pnpm preview` 在临时未登录配置中播放平台公开曲目，使用遮挡后的界面生成两张截图，保存到 `.build/previews`。
+
+核心测试生成临时静音音频，不使用私人音乐。仅在设备空闲时用 `CHECK_HOG=1 pnpm test` 做独占测试，核对日志中的实际状态。若设备忙，测试检查回退共享后能否继续播放。窗口测试使用独立配置，截图在 `.build/screens`。可设置 `LIVE=1` 追加在线搜索断言。二维码测试只确认图像能否正常载入。
+
+需要确认实际独占时，选择支持 Hog Mode 且可供测试的默认输出，暂时停止其他声音，再依次运行 `CHECK_HOG=1 STRICT_HOG=1 pnpm test` 与 `LIVE=1 STRICT_HOG=1 pnpm verify:pages`。前者会编译独立 Core Audio 读取程序，比对最初物理设备的持有进程。启用严格模式后，共享回退会使测试失败。测试期间系统可能将其他声音切到不同设备。
+
+需要本人扫码验收时，退出已有实例后运行下列命令。检查项目包括账号、个人歌单、歌单曲目、每日推荐、歌词和静音解码，仅打印各项布尔结果。用 `--check-saved` 可在重启后复查两个已登录的账号。自检不会修改歌单、收藏或当前播放队列。
+
+```bash
+"/Applications/PureTune Ultra.app/Contents/MacOS/PureTune Ultra" --check-account
+```
+
+## 许可
+
+沿用 [MIT 许可](../LICENSE) 和 [QRC 声明](../LICENSE.qrc)。BASS 系列原生库使用 Un4seen 的独立许可。本项目仅作非商业使用。安装包内的第三方声明在 `Contents/Resources/licenses`。

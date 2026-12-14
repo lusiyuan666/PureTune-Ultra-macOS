@@ -1,0 +1,621 @@
+/* The outer layer carries the surface opacity, like ShellAmbientSurfaceHost. */
+@property --art-primary {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #30244e;
+}
+@property --art-secondary {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #1c3458;
+}
+@property --art-accent {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #602a4a;
+}
+@property --art-deepBase {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #0e0e14;
+}
+@property --shell-top {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #261e38;
+}
+@property --shell-mid {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #162039;
+}
+:root[data-palette='Porcelain'] {
+  --accent: #335eea;
+}
+:root[data-palette='Carbon'] {
+  --accent: #4f75ff;
+}
+:root[data-palette='WarmSand'] {
+  --accent: #b86b35;
+  --ink: #1c1b19;
+  --panel: #faf9f6ef;
+}
+:root[data-palette='Carbon'] body {
+  background: #1c1c1e;
+}
+:root[data-palette='PureBlack'] body {
+  background: #000;
+}
+:root[data-palette='WarmSand'] body {
+  background: linear-gradient(#faf9f6, #f6f4f0);
+}
+:root:is([data-palette='RosePaper'], [data-palette='Porcelain']) body {
+  background: linear-gradient(#fff, #fafafa);
+}
+:root[data-palette='Dynamic'] body,
+.painted[data-palette='adaptive'] body {
+  background: linear-gradient(165deg, var(--shell-top), var(--shell-mid) 60%, #0e0e10);
+}
+.painted[data-palette='adaptive']:not([data-theme='dark']) body {
+  background: linear-gradient(
+    162deg,
+    color-mix(in srgb, var(--art-primary) 14%, #fff),
+    color-mix(in srgb, var(--art-secondary) 13%, #fff) 55%,
+    color-mix(in srgb, var(--art-accent) 20%, #fff)
+  );
+}
+@media (prefers-color-scheme: dark) {
+  .painted[data-palette='adaptive'][data-theme='system'] body {
+    background: linear-gradient(165deg, var(--shell-top), var(--shell-mid) 60%, #0e0e10);
+  }
+}
+#backdrop,
+.surface {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+.surface {
+  background-size: cover;
+  background-position: center;
+}
+#backdrop {
+  transition: opacity 0.35s;
+}
+:root[data-glass='2'] :is(#player, aside.glass, #drawer) {
+  backdrop-filter: blur(34px) saturate(185%) brightness(1.05);
+  box-shadow:
+    inset 0 1px 2px var(--glint),
+    inset 0 -1px 2px #20205012,
+    0 5px 22px var(--shadow);
+}
+:root[data-glass='0'] :is(.glass, #player) {
+  backdrop-filter: none;
+  background-color: var(--panel);
+}
+:root[data-glass='0'] #backdrop {
+  display: none;
+}
+.painted .hero {
+  background:
+    radial-gradient(
+      circle at 92% 0%,
+      color-mix(in srgb, var(--art-primary) 16%, transparent),
+      transparent 48%
+    ),
+    var(--panel);
+}
+#ambient {
+  overflow: hidden;
+  isolation: isolate;
+  background: var(--art-deepBase);
+}
+#ambient:before {
+  z-index: 1;
+  background:
+    radial-gradient(ellipse at 15% 17%, var(--art-primary), transparent 65%),
+    radial-gradient(ellipse at 76% 72%, var(--art-secondary), transparent 61%),
+    radial-gradient(ellipse at 44% 92%, var(--art-accent), transparent 57%);
+  filter: none;
+  opacity: 0.56;
+}
+#ambient .surface {
+  inset: -15%;
+  filter: blur(36px) saturate(160%) brightness(0.56);
+}
+[data-theme='dark'] #ambient .surface {
+  filter: blur(36px) saturate(156%) brightness(0.97);
+}
+#ambient:after {
+  z-index: 2;
+  background: linear-gradient(165deg, #08081925, #07061760);
+}
+[data-background='color'] #ambient .surface {
+  display: none;
+}
+[data-background='color'] #ambient:before {
+  opacity: 0.95;
+}
+@keyframes drift {
+  from {
+    transform: translate(-6%, -8%) rotate(-9deg) scale(1.16);
+  }
+  to {
+    transform: translate(6%, 7%) rotate(13deg) scale(1.3);
+  }
+}
+.flow .immersive.playing #ambient:before {
+  animation: drift 22s ease-in-out alternate infinite;
+}
+.painted #large .art {
+  box-shadow:
+    0 15px 29px #05051259,
+    0 0 95px color-mix(in srgb, var(--art-primary) 67%, transparent);
+}
+@media (prefers-reduced-motion: reduce) {
+  :root,
+  .flow .immersive.playing #ambient:before {
+    transition: none;
+    animation: none;
+  }
+}
+
+#rolling {
+  overflow-anchor: none;
+  overscroll-behavior: contain;
+  min-height: 0;
+}
+#lines {
+  display: block;
+  position: relative;
+  padding: 0;
+}
+#lines .line {
+  position: absolute;
+  left: 0;
+  contain: layout style;
+  overflow: visible;
+}
+#lines .line b span {
+  display: inline-block;
+  white-space: pre;
+}
+#lines .line:not(.active) b span {
+  transform: none !important;
+}
+#lines .line b {
+  overflow-wrap: anywhere;
+}
+#lines .empty {
+  padding-top: 38vh;
+}
+
+#suggestions {
+  position: fixed;
+  z-index: 12;
+  left: 24px;
+  top: 134px;
+  width: 365px;
+  padding: 8px;
+  border-radius: 18px;
+  box-shadow: 0 9px 30px var(--shadow);
+  max-height: calc(100vh - 161px);
+  overflow: auto;
+  background: var(--panel);
+}
+#suggestions button,
+#artists button,
+.latest,
+.release {
+  display: flex;
+  justify-content: flex-start;
+  gap: 12px;
+  text-align: left;
+}
+#suggestions button {
+  width: 100%;
+}
+#suggestions button.chosen {
+  background: var(--hover);
+  box-shadow: inset 0 0 0 1px var(--glint);
+}
+:is(#suggestions, #artists, .latest, .release) :is(b, small) {
+  display: block;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+:is(#suggestions, #artists, .latest, .release) span:not(.art) {
+  min-width: 0;
+  flex: 1;
+}
+#artists {
+  display: flex;
+  overflow: auto;
+  gap: 10px;
+  margin: 8px 0;
+}
+#artists button {
+  min-width: 178px;
+  max-width: 276px;
+}
+#releases {
+  display: grid;
+  grid-auto-flow: column;
+  grid-template-rows: repeat(3, 68px);
+  grid-auto-columns: minmax(258px, 32%);
+  gap: 4px 13px;
+}
+.release .square {
+  height: 53px;
+  width: 53px;
+  border-radius: 10px;
+}
+.release svg {
+  opacity: 0.45;
+}
+.release:hover svg {
+  opacity: 1;
+}
+.artistBanner {
+  display: flex;
+  align-items: center;
+  padding: 18px;
+  gap: 20px;
+  border-radius: 21px;
+  margin: 16px 0;
+}
+.portrait {
+  height: 110px;
+  width: 110px;
+  border-radius: 50%;
+}
+.latest {
+  max-width: 43%;
+}
+.latest .square {
+  width: 90px;
+  height: 90px;
+  border-radius: 14px;
+}
+#bio {
+  white-space: pre-wrap;
+  line-height: 1.8;
+  max-height: 58vh;
+  overflow: auto;
+}
+.performers {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-height: 32px;
+  overflow: hidden;
+  color: var(--soft);
+}
+.performers .text {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.performers .credits {
+  flex: none;
+  padding: 2px 4px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  background: var(--hover);
+  min-height: 22px;
+}
+#popup .credit {
+  display: block;
+  text-align: left;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+#rows .row,
+.qrow {
+  min-width: 0;
+  overflow: hidden;
+}
+#rows .row {
+  grid-template-rows: minmax(0, 1fr);
+  content-visibility: visible;
+}
+.tracks-window {
+  position: relative;
+  overflow-anchor: none;
+}
+.tracks-window > :is(.row, .qrow) {
+  position: absolute;
+  left: 0;
+  right: 0;
+  contain: layout style paint;
+}
+.tracks-window .song b,
+.tracks-window .qrow span:not(.art) {
+  min-width: 0;
+}
+.qrows,
+main {
+  overflow-anchor: none;
+}
+#meta {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.rail:not(#releases) {
+  padding-block: 12px;
+  margin-block: -12px;
+}
+.tile .square {
+  transition:
+    transform 0.22s cubic-bezier(0.165, 0.84, 0.44, 1),
+    box-shadow 0.22s;
+}
+.tile:hover img {
+  transform: none;
+}
+.tile:hover .square {
+  transform: translateY(-5px) scale(1.04);
+  transition-duration: 0.26s;
+  box-shadow: 0 10px 22px var(--shadow);
+}
+.tile:hover .square:after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(transparent 38%, #0b0a142d);
+}
+@keyframes revealRows {
+  from {
+    opacity: 0.65;
+    translate: 0 7px;
+  }
+}
+#rows,
+.grid,
+.artistBanner,
+.record {
+  animation: revealRows 0.23s cubic-bezier(0.165, 0.84, 0.44, 1);
+}
+#rows .row {
+  contain-intrinsic-size: auto 56px;
+}
+#rows .row:active {
+  background: var(--hover);
+}
+@media (max-width: 990px) {
+  .actions {
+    gap: 4px;
+  }
+  .actions button {
+    padding-inline: 6px;
+  }
+  .actions #filter {
+    max-width: 145px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #rows,
+  .grid,
+  .artistBanner,
+  .record {
+    animation: none;
+  }
+}
+
+#left {
+  transition: translate 0.48s cubic-bezier(0.18, 0.8, 0.22, 1);
+}
+#large {
+  cursor: pointer;
+  transition:
+    width 0.36s,
+    height 0.36s,
+    transform 0.14s ease-out,
+    scale 0.46s cubic-bezier(0.18, 0.8, 0.22, 1),
+    margin 0.4s;
+}
+#rolling,
+#lingo {
+  transition:
+    opacity 0.3s ease,
+    translate 0.38s cubic-bezier(0.17, 0.84, 0.44, 1);
+}
+.focus-cover #left {
+  translate: 49% 0;
+}
+.focus-cover #large {
+  scale: 1.14;
+  margin-block: 2.6vh;
+}
+.focus-cover #rolling,
+.focus-cover #lingo {
+  opacity: 0;
+  translate: 55px 0;
+  pointer-events: none;
+}
+#lyricTools,
+#meta button:last-child {
+  transition: opacity 0.24s;
+}
+#transport {
+  transition: opacity 0.22s 0.09s;
+}
+#meta {
+  transition: translate 0.4s;
+}
+.idle #lyricTools,
+.idle #meta button:last-child,
+.idle #lingo {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.55s;
+}
+.idle #transport {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.19s;
+}
+.idle #meta {
+  translate: 0 9px;
+}
+.idle #immersive,
+.idle #immersive * {
+  cursor: none !important;
+}
+@keyframes queueReveal {
+  from {
+    translate: 0 15px;
+    opacity: 0;
+  }
+}
+.queued #lyricQueue {
+  animation: queueReveal 0.36s cubic-bezier(0.17, 0.84, 0.44, 1);
+}
+input.progress[data-chorus]:not([data-chorus='']) {
+  background:
+    linear-gradient(
+      to right,
+      transparent calc(var(--chorus) - 2px),
+      #ffb33b calc(var(--chorus) - 2px),
+      #ffb33b calc(var(--chorus) + 2px),
+      transparent calc(var(--chorus) + 2px)
+    ),
+    linear-gradient(to right, var(--color) var(--fill), var(--track) 0%);
+}
+#spectrum {
+  position: absolute;
+  bottom: 6px;
+  height: 48px;
+  width: 44%;
+  left: 28%;
+  display: flex;
+  align-items: flex-end;
+  gap: clamp(2px, 0.38vw, 7px);
+  pointer-events: none;
+  opacity: 0.42;
+  mask-image: linear-gradient(90deg, transparent, black 24% 76%, transparent);
+}
+#spectrum i {
+  border-radius: 8px;
+  background: #fffd;
+  flex: 1;
+  height: 100%;
+  transform-origin: bottom;
+  transform: scaleY(0.035);
+  transition: transform 0.13s ease-out;
+}
+.queued #spectrum,
+.idle #spectrum {
+  opacity: 0.19;
+}
+@media (prefers-reduced-motion: reduce) {
+  #spectrum {
+    display: none;
+  }
+  #large {
+    transform: none !important;
+  }
+  #lyricQueue {
+    animation: none !important;
+  }
+}
+
+#hero[data-act] {
+  cursor: pointer;
+}
+.collapsed #playlists {
+  display: block;
+}
+.collapsed #playlists .group header {
+  visibility: hidden;
+  overflow: hidden;
+}
+.collapsed .sideList > span:last-child {
+  display: none;
+}
+.collapsed .sideList {
+  padding: 5px 6px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  nav .chosen:before,
+  .sideList.chosen:before {
+    animation: navIn 0.23s cubic-bezier(0.165, 0.84, 0.44, 1);
+  }
+  @keyframes navIn {
+    from {
+      opacity: 0.1;
+      scale: 1 0.3;
+    }
+    to {
+      opacity: 1;
+      scale: 1 1;
+    }
+  }
+}
+
+/* Keep cover and icon centres stable when collapsing the rail. */
+.brand img {
+  -webkit-app-region: no-drag;
+}
+.collapsed .brand {
+  display: flex;
+  justify-content: flex-start;
+  -webkit-app-region: no-drag;
+}
+.brand img {
+  margin-left: 6px;
+}
+.collapsed .brand :is(strong, small) {
+  display: none;
+}
+.collapsed .sideList,
+.sideList {
+  padding-inline: 6px;
+}
+nav button,
+.collapsed nav button {
+  padding-left: 14px;
+}
+.collapsed #account {
+  justify-content: start;
+  padding-left: 15px;
+}
+#account > button:first-child {
+  padding-left: 7px;
+}
+nav button svg {
+  flex: none;
+}
+nav button {
+  white-space: nowrap;
+}
+#account button:first-child {
+  min-width: 0;
+}
+#account button:first-child span:not(.avatar) {
+  min-width: 0;
+}
+#account button:first-child :is(b, small) {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+#rows .row > *,
+.qrow > button:first-child {
+  min-width: 0;
+}
+#rows .row .text {
+  max-width: 100%;
+}
+#rows .row .song {
+  overflow: hidden;
+}
+#rows .row .song sup {
+  flex: none;
+}
+#rolling .line {
+  contain: layout style;
+}

@@ -1,0 +1,84 @@
+// Only accept the current track supplied by the playback core. Renderer IPC
+// never supplies a remote address or filesystem path.
+const { nativeImage, net } = require('electron')
+let active
+function coverAddress(raw) {
+  const url = new URL(String(raw).replace(/^http:/i, 'https:'))
+  if (
+    url.protocol !== 'https:' ||
+    url.username ||
+    url.password ||
+    url.port ||
+    !/(^|\.)(126\.net|163\.com|qq\.com|gtimg\.(cn|com)|qpic\.cn|qlogo\.cn)$/i.test(url.hostname)
+  )
+    throw Error('封面地址不可用')
+  return url.href
+}
+async function remote(raw, signal) {
+  const response = await net.fetch(coverAddress(raw), { credentials: 'omit', redirect: 'error', signal })
+  if (!response.ok || !response.body) throw Error('无法获取封面')
+  const chunks = []
+  let size = 0
+  for await (const chunk of response.body) {
+    size += chunk.length
+    if (size > 12 * 1024 * 1024) throw Error('图片过大')
+    chunks.push(chunk)
+  }
+  return Buffer.concat(chunks)
+}
+async function decode(track, rpc, signal) {
+  const bytes =
+    track.source === 2
+      ? Buffer.from((await rpc('art', { key: track.key })) || '', 'base64')
+      : await remote(track.cover, signal)
+  if (!bytes.length || signal.aborted) return null
+  const image = nativeImage.createFromBuffer(bytes)
+  if (image.isEmpty()) return null
+  const { width, height } = image.getSize()
+  const w = Math.min(width, Math.max(1, Math.round((height * 16) / 9)))
+  const h = Math.min(height, Math.max(1, Math.round((width * 9) / 16)))
+  const crop = image.crop({ x: (width - w) >> 1, y: (height - h) >> 1, width: w, height: h })
+  const pixels = (img, width, height) =>
+    img.resize({ width, height, quality: 'best' }).toBitmap().toString('base64')
+  return {
+    from: pixels(image, 24, 24),
+    text: pixels(crop, 240, 135),
+    thumb: image.resize({ width: 180, height: 180, quality: 'best' }).toJPEG(86).toString('base64'),
+  }
+}
+function releaseArtwork() {
+  active?.controller.abort()
+  active = null
+}
+async function artwork(track, options, rpc) {
+  if (!track || track.key !== options.key || !track.cover) return null
+  const identity = track.key + '\n' + track.cover
+  if (active?.identity !== identity) {
+    releaseArtwork()
+    const controller = new AbortController()
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(10000)])
+    active = { identity, controller, image: decode(track, rpc, signal) }
+  }
+  const request = active
+  let input
+  try {
+    input = await request.image
+  } catch {
+    if (active === request) releaseArtwork()
+    return null
+  }
+  if (!input || active !== request) return null
+  const result = await rpc('ambient', {
+    from: input.from,
+    text: input.text,
+    flag: !!options.light,
+    to: options.high ? 'High' : 'Standard',
+  })
+  if (active !== request) return null
+  const surface = nativeImage
+    .createFromBitmap(Buffer.from(result.surface, 'base64'), { width: 480, height: 270 })
+    .toJPEG(93)
+    .toString('base64')
+  return { palette: result.palette, surface: 'data:image/jpeg;base64,' + surface, thumb: input.thumb }
+}
+module.exports = { artwork, releaseArtwork }
