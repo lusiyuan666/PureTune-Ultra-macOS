@@ -140,21 +140,40 @@ function rpc(op, args = {}) {
     child.stdin.write(JSON.stringify({ id, op, args }) + '\n')
   })
 }
+function restoreAccount() {
+  if (unlocked || unlocking || !fs.existsSync(keyFile)) return
+  unlocking = (async () => {
+    try {
+      const key = (await safeStorage.decryptStringAsync(fs.readFileSync(keyFile))).result
+      if (quitting) return
+      if (Buffer.from(key, 'base64').length !== 32) throw Error('invalid key')
+      await rpc('unlock', { text: key, flag: true })
+      unlocked = true
+      send('accountRestored', true)
+      if (
+        app.isPackaged &&
+        app.getLoginItemSettings().wasOpenedAsHidden &&
+        latest?.track &&
+        latest.track.source !== 2 &&
+        !latest.playing
+      )
+        command('play')
+      if (app.commandLine.hasSwitch('check-saved')) for (const source of [0, 1]) await checkAccount(source)
+    } catch {
+      if (!quitting) send('accountRestored', false)
+      if (!quitting) send('notice', '未解锁已保存的账号，本地音乐仍可使用。点登录可重试钥匙串授权。')
+    }
+  })().finally(() => {
+    unlocking = null
+  })
+}
 async function connect() {
   const args = ['--data-dir', dir]
-  let unlock
-  if (fs.existsSync(keyFile)) {
-    try {
-      unlock = (await safeStorage.decryptStringAsync(fs.readFileSync(keyFile))).result
-      args.push('--key-stdin')
-      unlocked = true
-    } catch {
-      send('notice', '无法读取钥匙串中的登录凭据，请重新登录')
-    }
-  }
+  // A notarization or signing change may cause macOS to ask for approval.
+  // Bring up the local player first so that a pending sheet cannot time out
+  // UpdateHelper. No saved credentials are sent to the renderer.
   child = spawn(path.join(resources, 'core', 'PureTuneCore'), args, { stdio: ['pipe', 'pipe', 'inherit'] })
   child.stdin.on('error', () => {})
-  if (unlock) child.stdin.write(unlock + '\n')
   child.on('error', (e) => send('notice', '播放服务启动失败，请检查安装包'))
   child.on('exit', () => {
     for (const { reject, timeout } of pending.values()) {
@@ -399,7 +418,7 @@ async function checkAccount(source) {
   send('notice', text)
 }
 const allowed = new Set(
-  'searchArtists smartSource destinations openList otherLikes syncOrder suggest recent stats bio collect albumSaved fade chorus state local forget lyrics profile qr poll logout mine discover charts new daily radio cloud collection rank search list artist follow album likes heart create edit reorder select toggle previous next seek volume mode exclusive spectrum quality append soon move remove clear'.split(
+  'lyricQuery restoreLists outputDevices setOutput searchArtists smartSource destinations openList otherLikes syncOrder suggest recent stats bio collect albumSaved fade chorus state local forget lyrics profile qr poll logout mine discover charts new daily radio cloud collection rank search list artist follow album likes heart create edit reorder select toggle previous next seek volume mode exclusive spectrum quality append soon move remove clear'.split(
     ' ',
   ),
 )
@@ -420,14 +439,10 @@ ipcMain.handle('invoke', async (e, op, a) => {
       fs.writeFileSync(path.join(home, 'Updates', 'ready-' + token), 'ok', { mode: 0o600 })
     }
     if (app.isPackaged) updates.start()
+    setImmediate(restoreAccount)
     return token ? 'updated' : app.commandLine.hasSwitch('pt-update-failed') ? 'rollback' : ''
   }
   if (op === 'ready') {
-    if (!ready && app.commandLine.hasSwitch('check-saved') && unlocked) {
-      ;(async () => {
-        for (const source of [0, 1]) await checkAccount(source)
-      })()
-    }
     ready = true
     openFiles()
     const init = await rpc('state')
@@ -435,12 +450,14 @@ ipcMain.handle('invoke', async (e, op, a) => {
     if (
       app.isPackaged &&
       app.getLoginItemSettings().wasOpenedAsHidden &&
+      (init.state.track?.source === 2 || !fs.existsSync(keyFile)) &&
       init.state.track &&
       !init.state.playing
     )
       setImmediate(() => command('play'))
     return {
       ...init,
+      restoring: fs.existsSync(keyFile) && !unlocked,
       update: updates.view(),
       checkMode,
       startup: app.isPackaged && app.getLoginItemSettings().openAtLogin,
@@ -557,21 +574,38 @@ ipcMain.handle('invoke', async (e, op, a) => {
     })
     return res.canceled ? null : rpc('import', { keys: res.filePaths })
   }
+  if (op === 'previewLists') {
+    const result = await dialog.showOpenDialog(main, {
+      title: '选择本机歌单备份',
+      properties: ['openFile'],
+      filters: [{ name: '歌单备份', extensions: ['json'] }],
+    })
+    if (result.canceled || !result.filePaths.length) return null
+    const file = fs.realpathSync(result.filePaths[0])
+    if (
+      path.extname(file).toLowerCase() !== '.json' ||
+      !fs.statSync(file).isFile() ||
+      file.startsWith(fs.realpathSync(home) + path.sep)
+    )
+      throw Error('请选择应用数据目录以外的 JSON 备份文件')
+    return rpc('previewLists', { text: file })
+  }
   if (op === 'exportLists') {
     const result = await dialog.showSaveDialog(main, {
-      title: '导出跨平台歌单备份',
+      title: '导出本机歌单备份',
       defaultPath: path.join(
         app.getPath('documents'),
-        'PureTune-跨平台歌单-' + new Date().toISOString().slice(0, 10) + '.json',
+        'PureTune-本机歌单-' + new Date().toISOString().slice(0, 10) + '.json',
       ),
       filters: [{ name: '歌单备份', extensions: ['json'] }],
       properties: ['createDirectory', 'showOverwriteConfirmation'],
     })
     if (result.canceled || !result.filePath) return null
-    const output = path.resolve(result.filePath)
+    const output = path.join(fs.realpathSync(path.dirname(result.filePath)), path.basename(result.filePath))
+    if (fs.existsSync(output) && !fs.lstatSync(output).isFile()) throw Error('请选择普通 JSON 文件')
     if (!output.endsWith('.json') || output.startsWith(path.resolve(home) + path.sep))
       throw Error('请在应用数据目录以外选择 JSON 文件')
-    return rpc('exportLists', { text: output })
+    return rpc('exportLists', { text: output, flag: fs.existsSync(output) })
   }
   if (op === 'confirm') {
     const ans = await dialog.showMessageBox(main, {
@@ -584,9 +618,14 @@ ipcMain.handle('invoke', async (e, op, a) => {
     })
     return ans.response === 1
   }
+  if (op === 'logout' && !unlocked && fs.existsSync(keyFile)) throw Error('请先完成钥匙串授权')
   if (op === 'qr' && !unlocked) {
-    if (fs.existsSync(keyFile) && !unlocking)
-      throw Error('未能解锁已保存的账号，请允许访问钥匙串并重新打开应用')
+    if (fs.existsSync(keyFile)) {
+      restoreAccount()
+      await unlocking
+      if (!unlocked) throw Error('请允许 PureTune Ultra 读取已保存的钥匙串凭据')
+      throw Error('已重新载入保存的账号，请查看当前登录状态')
+    }
     unlocking ??= (async () => {
       const key = crypto.randomBytes(32).toString('base64')
       fs.writeFileSync(keyFile, await safeStorage.encryptStringAsync(key), { mode: 0o600 })

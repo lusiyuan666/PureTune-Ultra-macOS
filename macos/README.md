@@ -2,7 +2,7 @@
 
 这是 [PureTune Ultra for macOS](https://github.com/lusiyuan666/PureTune-Ultra-macOS) 的应用目录。感谢 [@i-han9](https://github.com/i-han9) 开源 [PureTune](https://github.com/i-han9/PureTune)。原作、Ultra 与社区贡献者的署名和许可说明见[仓库首页](../README.md)。
 
-本次 Mac 修订 6 的逐页对照、测试方法和平台差异记录在[功能对照](PARITY.md)。
+本次 Mac 修订 7 的逐页对照、测试方法和平台差异记录在[功能对照](PARITY.md)。
 
 ## 安装与使用
 
@@ -14,7 +14,9 @@
 - 点击底部封面或歌名进入沉浸歌词。收起歌词时保留主页和当前歌词，反向切换会从当前透明度继续。仅在歌词页进入全屏时，收起歌词会恢复窗口大小。点击歌词可跳转，滚动浏览后自动回到当前句。译文、音译独立切换，本曲与全局歌词校时步长均为 0.1 秒。逐字信息来自 QRC 或 YRC，缺少逐字时间的歌曲可按行估算。
 - 在歌词页点大封面进入纯享模式，再点一次返回。静置 3.5 秒后，播放控制和专辑名淡出，封面、歌名与歌手一起下移 44 像素。移动鼠标即可恢复。可在设置中分别关闭歌词页与纯享封面页的自动隐藏。桌面歌词支持沉浸或经典双行、鼠标穿透和最小化自动显示。
 - 侧栏可看当前播放列表和最近播放的 100 首不同歌曲。多选时可用 Shift 连选，⌘A 选中筛选结果。待播清单可以插歌、拖动、移除和指定下一首。歌单编辑会影响真实账号。网易云普通自建歌单在未筛选时可调序，保存前核对原顺序，保存后重新读取。跨歌单移动先确认目标已添加，再移除源歌曲。
-- 默认共享输出。在播放条、待播清单、歌词页或设置启用独占。只有 Core Audio 授予当前进程设备独占权才会显示「独占 · 开」。暂停淡出后释放设备，显示「待机」，恢复播放时重新申请。申请失败会显示提示并尽量保留共享播放。音频跟随设备当前采样率，必要时重采样。可悬停在「独占」查看音源与输出采样率。
+- 点「匹配歌词」可搜索两个音源。在线曲目可恢复原版，本地音乐可重新自动匹配。手动搜索时会将查询内容发送给所选音乐平台。
+- 本地音乐可加入自建歌单。通过「本机歌单备份与恢复」导出跨平台资料与排序或预览 JSON 再确认恢复。文件路径仅保存在本机。旧备份中漏掉的排序需从保留记录的设备重新导出。
+- 设置中的音频设备选择同时适用于共享和独占。设备断开会暂停并提示，续播时回到系统默认。默认共享输出。在播放条、待播清单、歌词页或设置启用独占。只有 Core Audio 授予当前进程设备独占权才会显示「独占 · 开」。暂停淡出后释放设备，显示「待机」，恢复播放时重新申请。申请失败会显示提示并尽量保留共享播放。音频跟随设备当前采样率，必要时重采样。可悬停在「独占」查看音源与输出采样率。
 - 关闭窗口后保留播放，可从 Dock 或菜单栏返回。⌘Q 完全退出。登录时后台启动默认关闭。
 
 | 快捷键 | 操作 |
@@ -32,7 +34,7 @@
 ## 工程结构
 
 - `app/main.cjs` 管理窗口、菜单、Dock、Finder、文件选择器、登录启动项、钥匙串及进程生命周期。渲染器使用沙盒、上下文隔离和有限的 preload 接口，按歌曲标识访问本地封面。
-- `app/ui.js`、`app/player.js` 和 CSS 实现桌面交互。`app/lyric-viewport.js` 管理可见歌词行及测量高度，`app/artwork.cjs` 和 `app/ambient.js` 调用与 Windows 共用的取色和氛围表面算法。图标采用 Lucide 和原仓库音源资源。
+- `app/ui.js`、`app/player.js` 和 CSS 实现桌面交互。`app/lyric-viewport.js` 管理可见歌词行及测量高度，`app/lyric-motion.js` 计算逐字进度、抬升和换行节奏，`app/artwork.cjs` 和 `app/ambient.js` 调用与 Windows 共用的取色和氛围表面算法。图标采用 Lucide 和原仓库音源资源。
 - `bridge/PureTuneCore.csproj` 直接编译原仓库中的音源、曲库、歌词、队列和 BASS 混音服务。macOS 适配通过 `PURETUNE_MAC` 与 Windows 输出隔离。播放器通过标准输入输出传递逐行 JSON，不开放控制端口。
 - `bridge/Output.c` 使用 Core Audio HAL Output Audio Unit 拉取浮点混音数据。`bridge/BassOutput.cs` 负责设备切换、占用与释放。`bridge/NowPlaying.m` 对接 macOS 媒体中心和播放命令。
 - 应用数据位于 `~/Library/Application Support/PureTune Ultra`。登录票据使用 AES-GCM 加密，随机密钥由 Electron safeStorage 保护。不要分享此目录。遇到代理返回的 198.18.0.0/15 合成 DNS 地址时，仅对允许的网易云音频 CDN 主机名向 AliDNS 查询公网地址，保留地址检查。该查询不包含歌曲地址、账号或票据。
@@ -48,7 +50,7 @@ pnpm install --frozen-lockfile --ignore-scripts
 pnpm build
 ```
 
-产物为 `artifacts/PureTune Ultra.app` 和 `artifacts/PureTune-Ultra-1.2.15-macOS-arm64.dmg`。开发运行可执行 `pnpm start`。开发与正式应用默认使用相同数据目录，建议回归测试使用下方独立配置。
+产物为 `artifacts/PureTune Ultra.app` 和 `artifacts/PureTune-Ultra-1.2.17-macOS-arm64.dmg`。开发运行可执行 `pnpm start`。开发与正式应用默认使用相同数据目录，建议回归测试使用下方独立配置。
 
 ## 更新应用
 

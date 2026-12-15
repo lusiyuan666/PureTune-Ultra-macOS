@@ -25,6 +25,7 @@ internal sealed partial class Core
     long AlbumId(string key) => albums.TryGetValue(key,out var item) ? item.Id : SongFor(key).AlbumId;
     readonly SemaphoreSlim artGate = new(3);
     string? qrKey;
+    CancellationTokenSource? lyricRequest;
     static bool Likes(PlaylistItem list) => list.IsMine && (list.Source == MusicSource.QQ
         ? list.ExternalKind == 201 || list.ExternalId == "liked" : list.ExternalKind == 5);
     object[] Lists(IEnumerable<PlaylistItem> items, string? account = null) => items.Select(p =>
@@ -91,20 +92,22 @@ internal sealed partial class Core
                 try { return await Task.Run(() => LocalArtwork.ReadPictures(localSong.CoverUrl).FirstOrDefault()); }
                 finally { artGate.Release(); }
             case "reveal": return SongFor(a.Key).LocalFilePath;
+            case "lyricQuery": return LocalLyricsMatcher.Query(SongFor(a.Key));
             case "lyrics":
                 var t = SongFor(a.Key);
-                if (t.IsLocal)
+                lyricRequest?.Cancel();
+                lyricRequest?.Dispose();
+                lyricRequest = new();
+                ct = lyricRequest.Token;
+                if (a.Text == "reset") matcher.Reset(t);
+                if (a.To.Length > 0)
                 {
-                    if (a.Text == "reset") matcher.Reset(t);
-                    if (a.To.Length > 0)
-                    {
-                        var value = await matcher.FetchAsync(SongFor(a.To), true, ct);
-                        if (value.Lines.Count == 0 || !matcher.Save(t, value, ct)) throw new UserError("该版本没有可保存的歌词");
-                    }
-                    return Lyrics(await matcher.ResolveAsync(t, source, a.Flag, ct), t, a.Value == 1);
+                    var candidate = SongFor(a.To);
+                    if (candidate.IsLocal) throw new UserError("请选择在线歌词");
+                    var value = await matcher.FetchAsync(candidate, true, ct);
+                    if (value.Lines.Count == 0 || !matcher.Save(t, value, ct)) throw new UserError("该版本没有可保存的歌词");
                 }
-                var lines = t.Source == MusicSource.QQ ? await SharedLyrics(t) : await net.GetLyricsAsync(t.Id);
-                return Lyrics(new(lines, t.Source == MusicSource.QQ ? "QQ 音乐" : "网易云音乐"), t, a.Value == 1);
+                return Lyrics(await matcher.ResolveAsync(t, source, a.Flag, ct), t, a.Value == 1);
             case "checkAccess": return await CheckAccess(q);
             case "profile":
                 if (q)
@@ -114,7 +117,18 @@ internal sealed partial class Core
                 }
                 var user = await net.RefreshUserProfileAsync();
                 return new { logged = user.IsLoggedIn, name = user.Nickname, avatar = user.AvatarUrl, badge = user.VipType > 0 ? "VIP" : "" };
-            case "unlock": SessionFile.Key = Convert.FromBase64String(a.Text); return true;
+            case "unlock":
+                var keyBytes = Convert.FromBase64String(a.Text);
+                if (keyBytes.Length != 32 || SessionFile.Key != null) throw new UserError("无法解锁账号");
+                SessionFile.Key = keyBytes;
+                if (a.Flag)
+                {
+                    ResetAccount(MusicSource.Netease);
+                    ResetAccount(MusicSource.QQ);
+                    net.RestoreSavedSession();
+                    qq.LoadCookie();
+                }
+                return true;
             case "qr":
                 if (q) return a.Flag ? await qq.CreateWeChatLoginQrAsync() : await qq.CreateLoginQrAsync();
                 qrKey = await net.CreateQrKeyAsync();
@@ -143,10 +157,9 @@ internal sealed partial class Core
             case "otherLikes": return await LoadLikes(source, true);
             case "openList": return await OpenList(a.Key, false);
             case "syncOrder": return await OpenList(a.Key, true);
-            case "exportLists":
-                var exported = await overlays.ExportAsync(a.Text, owners.DistinctBy(kv => kv.Value).ToDictionary(kv => kv.Value.Filename,
-                    kv => (lists[kv.Key].Name, kv.Value.Playlist)));
-                return new { exported.Lists, exported.Songs };
+            case "exportLists": return await ExportLists(a.Text, a.Flag);
+            case "previewLists": return await PreviewLists(a.Text);
+            case "restoreLists": return await RestoreLists(a.Key, a.Flag);
             case "discover":
                 return Lists(q ? await qq.GetRecommendPlaylistsAsync(14, (int)a.Value)
                     : a.Value == 0 ? await net.GetPersonalizedPlaylistsAsync() : await net.GetTopPlaylistsAsync(14, (int)a.Value - 14));

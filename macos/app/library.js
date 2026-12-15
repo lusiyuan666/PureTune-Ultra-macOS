@@ -65,7 +65,7 @@ export function refreshLikes(n) {
 export function songOrigin(t) {
   return t.source < 2
     ? '<span class="song-origin" title="' + names[t.source] + '">' + logo(t.source) + '</span>'
-    : ''
+    : '<span class="song-origin" title="本地音乐">' + icon('FileMusic', 15) + '</span>'
 }
 export function searchPage(page) {
   page.responses ??= new Map()
@@ -119,8 +119,9 @@ export function orderSettings(p) {
     '>' +
     icon('RefreshCw', 15) +
     '同步平台顺序</button></div>' +
-    '<div class="list-setting"><div><strong>跨平台歌单备份</strong><small>导出本机歌曲信息和排列位置，不含音频或登录凭据。</small></div>' +
+    '<div class="list-setting"><div><strong>本机歌单备份与恢复</strong><small>保存跨平台歌曲和本机排序，不含音频、路径或登录凭据。</small></div>' +
     btn('exportLists', 'ArrowDownToLine', '导出备份') +
+    btn('previewLists', 'FolderOpen', '导入恢复') +
     '</div>'
   )
 }
@@ -154,14 +155,19 @@ export async function switchDest(editing, n) {
   editing.source = n
   editing.allowed = new Set()
   const anyNative = editing.tracks.some((t) => t.source === n)
+  const hasLocal = editing.tracks.some((t) => t.source === 2)
   const imported = editing.tracks.some((t) => t.source !== n)
   for (const b of panel.querySelectorAll('.source-tabs button'))
     b.setAttribute('aria-pressed', String(b.dataset.act === 'destSource:' + n))
-  panel.querySelector('.dest-note').textContent = imported
+  panel.querySelector('.dest-note').textContent = hasLocal
     ? anyNative
-      ? '同平台歌曲同步到歌单，跨平台歌曲仅保存在本机。'
-      : '跨平台歌曲仅保存在本机，不会写入平台歌单。'
-    : '同步到' + names[n] + '的自建歌单。'
+      ? '同平台歌曲同步到云端，本地文件只保存引用。'
+      : '本地音乐仅保存本机文件引用，不会上传音频。'
+    : imported
+      ? anyNative
+        ? '同平台歌曲同步到歌单，跨平台歌曲仅保存在本机。'
+        : '跨平台歌曲仅保存在本机，不会写入平台歌单。'
+      : '同步到' + names[n] + '的自建歌单。'
   const footer = panel.querySelector('.dest-footer')
   footer.replaceChildren()
   box.inert = true
@@ -219,11 +225,88 @@ export async function exportLists(el) {
     const r = await rpc('exportLists')
     if (r)
       toast(
-        r.songs
-          ? '已导出 ' + r.lists + ' 个歌单，共 ' + r.songs + ' 首跨平台歌曲'
-          : '暂无跨平台歌曲，未生成文件',
+        r.lists
+          ? '已导出 ' + r.lists + ' 个歌单 · ' + r.songs + ' 首歌曲 · ' + r.ordered + ' 份排序'
+          : '没有可导出的歌曲或本机排序，请先登录对应平台',
       )
   } finally {
     el.disabled = false
+  }
+}
+
+let pendingRestore
+export async function previewLists(el) {
+  el.disabled = true
+  try {
+    const r = await rpc('previewLists')
+    if (!r) return
+    const rows = r.lists
+      .map(
+        (l) =>
+          '<li><strong>' +
+          logo(l.source) +
+          esc(l.name) +
+          '</strong><small>' +
+          [
+            l.added ? '补入 ' + l.added + ' 首' : '',
+            l.duplicates ? '已有 ' + l.duplicates + ' 首' : '',
+            l.restoreOrder ? '补入排序' : '',
+            l.keepOrder ? '保留现有排序' : '',
+            l.localFiles ? '跳过 ' + l.localFiles + ' 个本地文件' : '',
+          ]
+            .filter(Boolean)
+            .join(' · ') +
+          '</small></li>',
+      )
+      .join('')
+    modal(
+      '<section id="restoreReview"><h2>恢复本机歌单备份</h2><p>补入 ' +
+        r.songs +
+        ' 首歌曲和 ' +
+        r.orders +
+        ' 份排序，只更新本机。</p><ul>' +
+        rows +
+        '</ul>' +
+        '<p>跳过 ' +
+        r.duplicates +
+        ' 首重复歌曲、' +
+        r.skippedFiles +
+        ' 个本地文件和 ' +
+        r.unmatched +
+        ' 个未匹配的歌单。保留 ' +
+        r.conflicts +
+        ' 份已有排序。</p>' +
+        '<small>仅匹配已登录账号加载过的自有歌单，已有歌曲和顺序优先。' +
+        (!r.ticket ? '没有需要恢复的内容。' : '') +
+        '</small><footer>' +
+        btn('closeDialog', '', r.ticket ? '取消' : '完成') +
+        (r.ticket ? btn('restoreLists', 'RotateCcw', '确认恢复', '确认恢复到本机', 'primary') : '') +
+        '</footer></section>',
+    )
+    pendingRestore = r
+    $('dialog').addEventListener(
+      'close',
+      () => {
+        if (pendingRestore === r) {
+          pendingRestore = null
+          if (r.ticket) void rpc('restoreLists', { key: r.ticket, flag: false }).catch(() => {})
+        }
+      },
+      { once: true },
+    )
+  } finally {
+    el.disabled = false
+  }
+}
+export async function restoreLists() {
+  const r = pendingRestore
+  if (!r?.ticket) return
+  pendingRestore = null
+  $('dialog').close()
+  const result = await rpc('restoreLists', { key: r.ticket, flag: true })
+  if (result.applied) {
+    resetLists()
+    toast('已恢复 ' + r.songs + ' 首歌曲、' + r.orders + ' 份本机排序')
+    return result.counts
   }
 }

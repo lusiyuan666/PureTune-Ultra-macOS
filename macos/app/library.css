@@ -254,3 +254,145 @@ dialog:has(#destPanel) {
     transform: translateX(calc(100% + 2px));
   }
 }
+
+#restoreReview ul {
+  max-height: 32vh;
+  overflow: auto;
+  list-style: none;
+  margin: 12px 0;
+  padding: 0;
+  border-block: 1px solid var(--line);
+}
+#restoreReview li {
+  padding: 9px 0;
+}
+#restoreReview strong {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+#restoreReview small {
+  display: block;
+  opacity: 0.78;
+  margin-top: 5px;
+  line-height: 1.5;
+}
+#restoreReview footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 16px;
+}
+#restoreReview footer button {
+  background: var(--hover);
+  border-radius: 9px;
+  padding: 8px 14px;
+}
+#restoreReview footer .primary {
+  background: #d73250;
+  color: white;
+}
+.cross-settings .list-setting button {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+#versions {
+  height: clamp(140px, 38vh, 320px);
+  overflow: auto;
+}
+
+.output-picker {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+  border-bottom: 1px solid var(--line);
+}
+.output-picker label {
+  margin-right: auto;
+}
+.output-picker select {
+  max-width: 52%;
+  min-width: 140px;
+  text-overflow: ellipsis;
+}
+.output-picker button {
+  border-radius: 8px;
+  padding: 7px;
+}
+.output-picker button:hover {
+  background: var(--hover);
+}
+
+#lyricMatch {
+  width: min(460px, 74vw);
+}
+#lyricMatch p {
+  color: var(--soft);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#lyricMatch header {
+  margin: 16px auto 12px;
+  display: flex;
+  gap: 6px;
+}
+#words {
+  flex: 1;
+  min-width: 0;
+}
+#lyricMatch header button,
+#lyricMatch > button {
+  padding: 7px 12px;
+  border-radius: 10px;
+  gap: 6px;
+  background: var(--hover);
+}
+#versions {
+  align-content: start;
+  border-block: 1px solid var(--line);
+  padding-block: 5px;
+}
+#versions button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 55px;
+  border-radius: 10px;
+  min-width: 0;
+}
+#versions button span:not(.art) {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  gap: 3px;
+}
+#versions button strong,
+#versions button small {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+#versions button small,
+#versions time {
+  opacity: 0.7;
+}
+#matchStatus {
+  display: block;
+  margin: 0 0 12px;
+  color: var(--soft);
+}
+#restoreReview {
+  width: 430px;
+}
+#restoreReview li {
+  text-align: left;
+  line-height: 1.5;
+}
+@media (max-height: 660px) {
+  #versions {
+    height: 29vh;
+  }
+}

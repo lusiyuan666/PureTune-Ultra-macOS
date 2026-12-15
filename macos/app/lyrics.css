@@ -274,48 +274,82 @@
   display: block;
   width: 100%;
   text-align: left;
-  font-size: calc(clamp(22px, 2.55vw, 48px) * var(--size));
-  white-space: normal;
+  font-size: var(--em);
+  padding: 0.193548em 0.3871em;
   min-height: 0;
-  padding: 1.3vh 1vw;
-  opacity: 0.53;
+  white-space: normal;
+  word-break: break-word;
+  border-radius: 0.38em;
+  transition: background 0.18s;
+}
+.line:hover {
+  background: #ffffff0e;
+}
+.line .verse {
+  display: block;
+  transform-origin: left center;
+  transform: scale(0.92);
+  opacity: var(--depth);
   filter: blur(var(--blur));
   transition:
-    filter 0.4s,
-    opacity 0.45s,
-    transform 0.4s,
-    background 0.2s;
-  transform-origin: left center;
-  word-break: break-word;
+    opacity 0.2s linear,
+    filter 0.18s linear,
+    transform 0.24s cubic-bezier(0.33333, 1, 0.66667, 1);
+}
+.line.active .verse {
+  transform: none;
+  opacity: 1;
+  filter: none;
+  transition: transform 0.28s cubic-bezier(0.33333, 1, 0.66667, 1);
+}
+.line.lead .verse {
+  filter: none;
+}
+.browse .line:not(.active) .verse {
+  opacity: 0.76;
+  filter: none;
+  transition: none;
 }
 .line b {
   display: block;
-  line-height: 1.23;
+  line-height: 1.32258;
   font-weight: 700;
   white-space: pre-wrap;
 }
 .line small {
   display: block;
-  color: #ffffffdb;
-  margin-top: 0.4vh;
-  font-size: 0.57em;
+  color: #fffc;
+  margin-top: 0.17647em;
+  font-size: 0.54839em;
+  line-height: 1.41176;
   font-weight: 500;
 }
-.line:hover,
-.browse .line,
-.line.active {
-  filter: none;
-  opacity: 1;
-}
-.line.active {
-  transform: scale(1.035);
+.line b span {
+  transform-origin: 50% 58%;
 }
 .line.active b span {
-  display: inline-block;
-  white-space: pre;
-  background: linear-gradient(90deg, #fff var(--amount, 0%), #ffffffa8 0);
   background-clip: text;
+  background-image: linear-gradient(90deg, #ffffff77, #ffffff77);
   color: transparent;
+}
+#lines .line:not(.active) b span {
+  background-image: none !important;
+}
+@media (prefers-reduced-motion: no-preference) {
+  #large .cover {
+    transition:
+      border-radius 0.4s,
+      transform 0.42s cubic-bezier(0.2, 0.88, 0.32, 1.17);
+  }
+  body:not(.playing) #large .cover {
+    transform: scale(0.9);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #lines .line .verse {
+    transition: none;
+    transform: none;
+  }
 }
 #rolling .empty {
   color: #fff;

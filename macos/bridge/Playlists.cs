@@ -22,6 +22,7 @@ internal sealed partial class Core
     }
     void ResetAccount(MusicSource source)
     {
+        Interlocked.Increment(ref backupEpoch);
         fetching.Remove(source);
         likesLoaded.RemoveWhere(x => x.Item1 == source);
         hearts.RemoveWhere(k => k.StartsWith((int)source + "-"));
@@ -149,9 +150,11 @@ internal sealed partial class Core
                 if (to != null) Bound(a.To);
             }
             Check();
-            if ((from == null && to == null) || a.From == a.To || selection.Any(t => t.IsLocal || t.Id == 0) ||
+            if ((from == null && to == null) || a.From == a.To || selection.Any(t => t.Id == 0) ||
                 (from != null && to != null && from.Source != to.Source))
                 throw new UserError("请选择有效的歌单。跨平台歌曲请用「添加到歌单」");
+            if (from == null && selection.Any(t => t.IsLocal && !File.Exists(t.LocalFilePath)))
+                throw new UserError("找不到本地歌曲，请重新添加文件");
             var target = to ?? from!;
             var native = selection.Where(t => t.Source == target.Source).ToArray();
             var foreign = selection.Where(t => t.Source != target.Source).ToArray();

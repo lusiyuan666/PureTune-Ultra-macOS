@@ -14,6 +14,6 @@ for lib in libbass libbassflac libbassmix;do
   codesign --force --sign - ".build/core/$lib.dylib"
 done
 clang -arch arm64 -mmacosx-version-min=13.0 -std=c11 -O2 -dynamiclib -I"$vendor/c" bridge/Output.c \
-  -framework CoreAudio -framework AudioToolbox -L.build/core -lbass \
+  -framework CoreFoundation -framework CoreAudio -framework AudioToolbox -L.build/core -lbass \
   -Wl,-install_name,@rpath/libptoutput.dylib -Wl,-rpath,@loader_path -o .build/core/libptoutput.dylib
 codesign -f -s - .build/core/libptoutput.dylib

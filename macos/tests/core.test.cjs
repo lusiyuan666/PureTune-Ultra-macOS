@@ -105,6 +105,33 @@ test('real Core Audio output, WAV, FLAC, AAC, ALAC and AIFF at zero volume', asy
     assert((await state()).position >= 7.8)
   }
 })
+test('Core Audio routing, persisted preference, invalid selection and fallback to default', async (t) => {
+  const { call, keys, state, profile } = await useCore(t)
+  const { devices, selected } = await call('outputDevices')
+  assert.equal(selected, '')
+  assert(devices.length && devices.every((d) => d.name && /^[A-F0-9]{64}$/.test(d.id)))
+  const device = devices[0].id
+  await call('select', { key: keys[0], keys })
+  await sleep(360)
+  const before = await state()
+  assert.equal(await call('setOutput', { key: device }), device)
+  await sleep(280)
+  const now = await state()
+  assert(now.playing && now.track.key === before.track.key && now.position > before.position)
+  assert.equal(JSON.parse(fs.readFileSync(path.join(profile, 'queue.json'))).device, device)
+  await assert.rejects(call('setOutput', { key: 'F'.repeat(64) }), /断开/)
+  assert.equal((await state()).device, device)
+  assert((await state()).playing)
+  if (process.env.CHECK_HOG && process.env.STRICT_HOG && devices.length === 1) {
+    await call('exclusive', { flag: true })
+    assert.equal((await state()).active, true)
+    await call('exclusive', { flag: false })
+  }
+  await call('setOutput', { key: '' })
+  assert((await state()).playing)
+  assert.equal((await state()).device, '')
+  console.log('PASS Core Audio device count', devices.length)
+})
 test('rapid replacement, shuffle, history, reorder, insert, removal and clear', async (t) => {
   const { call, keys, state, events } = await useCore(t)
   await call('select', { keys, key: keys[0] })

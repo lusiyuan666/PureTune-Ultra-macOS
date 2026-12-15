@@ -136,6 +136,20 @@ public class NeteaseApiClient : IDisposable
         });
     }
 
+    // Isolate outstanding anonymous requests when Keychain unlock completes.
+    internal void RestoreSavedSession()
+    {
+        lock (_sessionLock)
+        {
+            _cookies = new CookieContainer();
+            LoadSession();
+            ApplyPcIdentity(_cookies);
+            Interlocked.Increment(ref _sessionRevision);
+            _identityGeneration++;
+            ClearUrlCache();
+        }
+    }
+
     private void LoadSession()
     {
         if (_sessionFilePath == null) return;

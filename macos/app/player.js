@@ -1,3 +1,5 @@
+import { WordClock } from './lyric-motion.js'
+const wordClock = new WordClock()
 import { $, $$, esc, btn, icon, art, time, rpc, toast, pop } from './ui-kit.js'
 
 import { TrackViewport } from './track-viewport.js'
@@ -160,6 +162,7 @@ export function setState(s) {
   const t = s.track
   if (t) remember([t])
   if (!s.playing && document.body.classList.contains('playing')) clearBeat()
+  wordClock.sync((s.position || 0) * 1000, s.playing, performance.now(), lastKey !== t?.key)
   position = s.position
   duration = s.duration
   tick = performance.now()
@@ -167,6 +170,7 @@ export function setState(s) {
     lastArt = t?.cover
     lastKey = t?.key
     if (!t && ctx.immersive) immersive(false)
+    if ($('dialog').open && $('#lyricMatch') && $('dialog').dataset.song !== t?.key) $('dialog').close()
     renderTrack(t)
     loadChorus(t)
     if (ctx.immersive) tools()
@@ -258,6 +262,7 @@ function updateRanges() {
   }
 }
 export function progress(data) {
+  wordClock.sync(data.position * 1000, ctx.state.playing, performance.now())
   const predicted = clock()
   position =
     ctx.state.playing && Math.abs(predicted - data.position) < 0.09
@@ -292,6 +297,7 @@ document.addEventListener('change', (e) => {
   if (!r.matches('.volume,.progress')) return
   dragging = ''
   signature = ''
+  if (r.className === 'progress' && browsing) endBrowse(false)
   rpc(r.className === 'volume' ? 'volume' : 'seek', { value: +r.value })
 })
 window.addEventListener('pointerup', () =>
@@ -391,18 +397,26 @@ function tools() {
     (ctx.desktop
       ? btn('lock', '', cfg.clickThrough ? '鼠标穿透 · 开' : '鼠标穿透 · 关', '鼠标穿透', 'pill')
       : '') +
-    (ctx.state.track?.source === 2 ? btn('match', 'Search', '匹配歌词', '匹配歌词', 'pill') : '')
+    (ctx.state.track
+      ? btn('match', 'Search', '匹配歌词', '当前歌词 · ' + (lyricSource || '暂无歌词'), 'pill')
+      : '')
   $('#lingo').innerHTML =
     btn('translate', '', '译', '翻译', cfg.translate ? 'on' : '') +
     btn('roman', '', '音', '音译', cfg.roman ? 'on' : '')
 }
+export function currentLyrics() {
+  return { source: lyricSource, available: !!lines.length }
+}
 export async function loadLyrics(args = {}) {
   const t = ctx.state.track,
     gen = ++lyricRevision
-  lines = []
-  active = -1
-  lyricSource = '正在载入歌词'
-  drawLines()
+  const preserve = (args.to || args.text === 'reset') && lines.length
+  if (!preserve) {
+    lines = []
+    active = -1
+    lyricSource = '正在载入歌词'
+    drawLines()
+  }
   if (!t) {
     lyricSource = ''
     follow(false)
@@ -420,22 +434,36 @@ export async function loadLyrics(args = {}) {
     lines = result.lines
     lyricSource = result.source
     timed = result.timed
+    if (ctx.immersive) tools()
+    if (args.to || args.text === 'reset') toast(lyricSource || '已重置歌词')
   } catch (e) {
     if (gen !== lyricRevision) return
+    if (args.to) {
+      if (!preserve) {
+        lyricSource = '暂无歌词'
+        drawLines()
+      }
+      throw e
+    }
+    if (preserve) return toast(e)
     lyricSource = '无法获取歌词'
     if (ctx.immersive) toast(e)
   }
   drawLines()
 }
+const glyphs = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
 function wordMarkup(l) {
   let words = l.words
   if (!words.length) return esc(l.text)
   let end = 0,
     html = ''
   for (const w of words) {
-    html +=
-      esc(l.text.slice(end, w.offset)) +
-      `<span data-ms="${w.startMs}" data-dur="${w.durationMs}">${esc(l.text.slice(w.offset, w.offset + w.length))}</span>`
+    html += esc(l.text.slice(end, w.offset))
+    const text = l.text.slice(w.offset, w.offset + w.length)
+    const fragments = text.length > 8 ? [...glyphs.segment(text)].map((part) => part.segment) : [text]
+    for (const [j, part] of fragments.entries()) {
+      html += `<span data-ms="${w.startMs}" data-dur="${w.durationMs}"${j + 1 < fragments.length ? ' data-more' : ''}>${esc(part)}</span>`
+    }
     end = w.offset + w.length
   }
   return html + esc(l.text.slice(end))
@@ -448,7 +476,7 @@ function drawLines() {
   $('#rolling').classList.remove('browse')
   viewport.reset(
     lines,
-    `<div class="empty">${lyricSource === '正在载入歌词' ? lyricSource : '暂无歌词'}${ctx.state.track?.source === 2 ? btn('match', 'Search', '匹配在线歌词') : ''}</div>`,
+    `<div class="empty">${lyricSource === '正在载入歌词' ? lyricSource : '暂无歌词'}${ctx.state.track && lyricSource !== '正在载入歌词' ? btn('match', 'Search', '匹配歌词') : ''}</div>`,
   )
   follow(true)
 }
@@ -457,7 +485,7 @@ function center() {
 }
 function follow(visual) {
   const s = ctx.state
-  const ms = clock() * 1000 + 100 * (cfg.delay + (cfg.offset[s.track?.key] || 0))
+  const ms = wordClock.read(performance.now()) + 100 * (cfg.delay + (cfg.offset[s.track?.key] || 0))
   const i = lineAt(lines, ms)
   if (ctx.desktop) {
     const l = lines[i],
@@ -492,14 +520,17 @@ function frame(now) {
   frame.id = requestAnimationFrame(frame)
 }
 const rolling = $('#rolling')
+function endBrowse(recenter = true) {
+  clearTimeout(browsing)
+  browsing = 0
+  rolling.classList.remove('browse')
+  if (recenter) center()
+}
 function browse() {
+  if (!browsing) viewport.interrupt()
   rolling.classList.add('browse')
   clearTimeout(browsing)
-  browsing = setTimeout(() => {
-    browsing = 0
-    rolling.classList.remove('browse')
-    center()
-  }, 2800)
+  browsing = press?.drag ? -1 : setTimeout(endBrowse, 3500)
 }
 rolling.addEventListener('wheel', browse, { passive: true })
 
@@ -520,14 +551,16 @@ rolling.onpointermove = (event) => {
   if (!press.drag && Math.abs(delta) < 5) return
   if (!press.drag) {
     rolling.setPointerCapture(press.id)
+    if (!browsing) press.top = viewport.interrupt()
     press.drag = true
   }
   browse()
   rolling.scrollTop = press.top + delta
 }
 rolling.onpointercancel = rolling.onpointerup = () => {
-  if (press?.drag) browse()
+  const dragged = press?.drag
   press = null
+  if (dragged) browse()
 }
 function syncMenu() {
   const key = ctx.state.track.key
@@ -634,9 +667,8 @@ export async function playerAction(op, key, el) {
       follow(false)
       return
     case 'jump':
-      clearTimeout(browsing)
-      browsing = 0
-      rolling.classList.remove('browse')
+      if (!lines[key] || !t) return
+      endBrowse(+key === active)
       return rpc('seek', {
         value: Math.max(0, (lines[key].ms - 100 * (cfg.delay + (cfg.offset[t.key] || 0))) / 1000),
       })

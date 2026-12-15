@@ -33,6 +33,37 @@ internal sealed partial class Core
         await core.Dispatch("edit", new Options { From=list, To=other, Keys=[song] });
         Must((await core.overlays.LoadAsync(core.Bound(list))).Length==0 &&
             (await core.overlays.LoadAsync(core.Bound(other))).Length==1 && server.Writes==1,"unexpected write");
+        var file=Path.Combine(AppPaths.DataDirectory,"private-reference.wav");
+        await File.WriteAllBytesAsync(file,[1,2,3]);
+        var local = new TrackItem { Source=MusicSource.Local, Name="本地录音", LocalFilePath=file,
+            Id=LocalMusicLibraryService.GetStableId(file) };
+        var k = KeyOf(core.Song(local));
+        await core.Dispatch("edit",new Options {To=other,Keys=[k]});
+        await core.Dispatch("openList",new Options {Key=other});
+        Must(core.opened[other].Contains(k),"local file missing");
+        var backup=Path.Combine(AppPaths.DataDirectory,"test.json");
+        await core.Dispatch("exportLists",new Options {Text=backup});
+        Must(!File.ReadAllText(backup).Contains("private-reference"),"backup included private path");
+        await core.Dispatch("edit",new Options {From=other,Keys=[song]});
+        async Task<string> Preview(){
+            var preview=await core.Dispatch("previewLists",new Options {Text=backup});
+            var data=JsonSerializer.SerializeToElement(preview,Json);
+            Must(data.GetProperty("skippedFiles").GetInt32()==1,"file not skipped");
+            return data.GetProperty("ticket").GetString()!;
+        }
+        var ticket=await Preview();
+        Must(ticket.Length==32,"missing restore token");
+        await core.Dispatch("restoreLists",new Options {Key=ticket,Flag=false});
+        Must((await core.overlays.LoadAsync(core.Bound(other))).Length==1,"cancel wrote");
+        ticket=await Preview();
+        await core.Dispatch("restoreLists",new Options {Key=ticket,Flag=true});
+        Must((await core.overlays.LoadAsync(core.Bound(other))).Length==2,"confirmation failed");
+        Must(await Preview()=="","duplicate restore");
+        File.Delete(file);
+        await core.Dispatch("openList",new Options {Key=other});
+        await core.Dispatch("edit",new Options {From=other,Keys=[k]});
+        Must(server.Writes==1,"local reference sent to cloud");
+        Console.WriteLine("PASS local file, missing-file removal, private export, preview, cancel, restore and idempotence");
         core.net.CurrentUser.UserId=46;
         try { await core.Dispatch("edit", new Options { To=list, Keys=[song] }); throw new Exception("stale destination"); }
         catch (UserError) {}

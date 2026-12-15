@@ -16,6 +16,7 @@ import {
   drawQueue,
   immersive,
   loadLyrics,
+  currentLyrics,
   resizeLyrics,
   captionOptions,
   updateBeat,
@@ -35,6 +36,8 @@ import {
   switchDest,
   beginEdit,
   exportLists,
+  previewLists,
+  restoreLists,
   tabs,
   songOrigin,
 } from './library.js'
@@ -241,7 +244,7 @@ function renderRows() {
     ${batch ? btn('check:' + key, batch.has(key) ? 'Check' : '', '', '选中', 'checkbox') : `<button data-act="play:${key}" class="num"><span>${String(i + 1).padStart(2, '0')}</span>${icon('Play', 13)}</button>`}
     <button class="song" data-act="play:${key}">${art(t.cover, 'tiny', t.name)}<b>${esc(t.name)}</b>${(page.list?.bound && t.source !== page.list.source) || page.id === 'search' || (t.source !== cfg.source && !page.list?.bound) ? songOrigin(t) : ''}${t.fee === 1 ? '<sup>VIP</sup>' : ''}</button>
     ${artistLinks(t)}${btn('album:' + key, '', t.album, t.album, 'text')}
-    <div class="extra">${t.source !== 2 ? btn('to:' + key, 'FolderPlus', '', '添加到歌单', 'hover', 15) : ''}${heart(t)}${btn('more:' + key, 'Ellipsis', '', '更多操作', '', 16)}</div><span>${t.durationMs ? time(t.durationMs / 1000) : '—'}</span></div>`
+    <div class="extra">${btn('to:' + key, 'FolderPlus', '', '添加到歌单', 'hover', 15)}${heart(t)}${btn('more:' + key, 'Ellipsis', '', '更多操作', '', 16)}</div><span>${t.durationMs ? time(t.durationMs / 1000) : '—'}</span></div>`
     })
     return
   }
@@ -442,6 +445,27 @@ function account() {
       ? `<h3>我的音乐</h3><div class="panel glass">${btn('nav:rank', 'ListOrdered', '听歌排行')}${btn('nav:collection', 'Disc3', '收藏专辑')}${!cfg.source ? btn('nav:cloud', 'Cloud', '音乐云盘') + btn('heartbeat', 'HeartPulse', '心动模式') : ''}</div>`
       : '')
 }
+let deviceQuery = 0,
+  switchingDevice = false
+async function outputDevices() {
+  const menu = $('#outputDevices')
+  if (!menu || switchingDevice) return
+  const request = ++deviceQuery
+  try {
+    const { devices = [], selected = '' } = await rpc('outputDevices')
+    if (request !== deviceQuery || !menu.isConnected) return
+    const choices = [new Option('跟随系统默认', ''), ...devices.map((d) => new Option(d.name, d.id))]
+    if (selected && !devices.some((d) => d.id === selected))
+      choices.push(new Option('已断开的设备', selected))
+    menu.replaceChildren(...choices)
+    menu.value = selected
+    menu.disabled = false
+    menu.title = menu.selectedOptions[0]?.text || ''
+  } catch {
+    if (menu.isConnected) toast('无法列出音频设备，请刷新后重试')
+  }
+}
+window.addEventListener('focus', outputDevices)
 function settings() {
   const pick = (label, k, items) =>
     `<label>${label}<em></em><select data-opt="${k}">${Object.entries(items)
@@ -478,7 +502,7 @@ function settings() {
  <label>歌词页背景<em></em><select data-opt="backdrop"><option value="cover">流光氛围</option><option value="color" ${cfg.backdrop === 'color' ? 'selected' : ''}>主色纯晕</option></select></label>
  ${toggle('背景流动', 'motion')}${toggle('登录时在后台打开', 'startup')}${toggle('歌曲漫游前不再询问', 'roam')}</div>
  <h3>播放设置</h3><section class="panel glass cross-settings">${toggle('智能音源补全', 'smartSource', '原曲不可用时，尝试另一平台的同一录音')}${orderSettings(page.orderPage)}</section>
- <h3>音频输出</h3><div class="panel glass">${[0, 1].map((n) => `<label>${c.sourceNames[n]}音质<em></em><select data-opt="quality${n}">${qualityOptions(n)}</select></label>`).join('')}${pick('暂停柔和淡出', 'fade', { 0: '关闭', 160: '0.16 秒', 400: '0.4 秒', 650: '0.65 秒', 1000: '1 秒' })}${toggle('独占输出', 'exclusive', '暂停时释放设备')}<p id="outputText">${esc(c.state.output)}</p></div>
+ <h3>音频输出</h3><div class="panel glass"><div class="output-picker"><label for="outputDevices">音频输出设备</label><select disabled id="outputDevices" data-opt="device"><option>正在读取…</option></select>${btn('refreshDevices', 'RefreshCw', '', '刷新输出设备')}</div>${[0, 1].map((n) => `<label>${c.sourceNames[n]}音质<em></em><select data-opt="quality${n}">${qualityOptions(n)}</select></label>`).join('')}${pick('暂停柔和淡出', 'fade', { 0: '关闭', 160: '0.16 秒', 400: '0.4 秒', 650: '0.65 秒', 1000: '1 秒' })}${toggle('独占输出', 'exclusive', '暂停时释放设备')}<p id="outputText">${esc(c.state.output)}</p></div>
  <h3>歌词</h3><div class="panel glass">${adjust('字号', 'size', 70, 160)}${toggle('非当前歌词渐进景深模糊', 'blurEnabled')}${adjust('模糊强度', 'blur', 0, 200)}
  <label>全局歌词校时<em></em>${btn('timing:-1', 'Minus', '', '提前 0.1 秒')}${btn('timing:0', '', (cfg.delay / 10).toFixed(1) + ' 秒', '归零')}${btn('timing:1', 'Plus', '', '推迟 0.1 秒')}</label>${toggle('按行时长估算逐字进度', 'estimate')}${toggle('本地音乐自动匹配在线歌词', 'online', '将歌名与歌手发送至音乐平台')}${toggle('桌面歌词', 'desktop')}${toggle('封面律动', 'pulse')}${toggle('底部旋律律动', 'visualizer')}${toggle('无操作自动隐藏播放控制', 'autoHide', '3.5 秒后隐藏')}
  ${cfg.autoHide ? toggle('歌词页', 'hideLyrics') + toggle('纯享封面页', 'hideCover') : ''}</div>
@@ -486,8 +510,9 @@ function settings() {
  <h3>全局快捷键</h3><div class="panel glass">${toggle('后台快捷键', 'shortcuts', '使用两个以上修饰键与字母、方向键或空格组合')}${['播放或暂停', '上一首', '下一首', '增加音量', '降低音量'].map((v, i) => `<label>${v}<em></em>${btn('record:' + i, '', cfg.hotkeys[i], '录制快捷键', 'glass')}</label>`).join('')}${btn('resetKeys', 'RotateCcw', '恢复默认快捷键')}</div>
  <h3>性能与缓存</h3><div class="panel glass">${pick('逐字动画刷新率上限', 'fps', { 0: '跟随屏幕', 30: '30 Hz', 60: '60 Hz', 120: '120 Hz' })}<label><small id="metrics">正在统计…</small><em></em>${btn('cleanCache', 'Trash2', '清理网页缓存')}</label></div>
  <h3>账号与音源管理</h3><div class="panel glass">${btn('verify:1', 'ScanLine', 'QQ 音乐 · 重新扫码')}${btn('account', 'CircleUserRound', '管理账号与登录状态')}${btn('source:0', '', '网易云音乐')}${btn('source:1', '', 'QQ 音乐')}</div>
- <h3>关于</h3><div class="panel glass"><b>PureTune Ultra　1.2.15　Mac 修订 6</b><p>macOS · Apple Silicon · Electron · Core Audio</p><small>原作 i-han9　Ultra 维护 lusiyuan666　仅供非商业使用</small><header>${btn('changes', 'BookOpen', '更新内容')}${btn('dataFolder', 'FolderClosed', '打开数据目录')}${btn('project', 'ExternalLink', 'GitHub 仓库')}</header></div>`
+ <h3>关于</h3><div class="panel glass"><b>PureTune Ultra　1.2.17　Mac 修订 7</b><p>macOS · Apple Silicon · Electron · Core Audio</p><small>原作 i-han9　Ultra 维护 lusiyuan666　仅供非商业使用</small><header>${btn('changes', 'BookOpen', '更新内容')}${btn('dataFolder', 'FolderClosed', '打开数据目录')}${btn('project', 'ExternalLink', 'GitHub 仓库')}</header></div>`
   syncUpdates()
+  outputDevices()
   const label = $('#metrics')
   rpc('metrics')
     .then((m) => {
@@ -507,7 +532,17 @@ document.addEventListener(
       k = el.dataset.opt
     if (!k) return
     try {
-      if (k === 'shortcuts') {
+      if (k === 'device') {
+        if (switchingDevice) return
+        switchingDevice = true
+        ++deviceQuery
+        el.disabled = true
+        try {
+          await rpc('setOutput', { key: el.value })
+        } finally {
+          switchingDevice = false
+        }
+      } else if (k === 'shortcuts') {
         await rpc('shortcuts', { flag: el.checked, keys: cfg.hotkeys })
         cfg.shortcuts = el.checked
         save()
@@ -578,9 +613,10 @@ function batchBar() {
       btn('checkAll', 'CheckCheck', '全选') +
       `<span>已选 ${batch.size} 首</span>` +
       btn('append', 'ListPlus', '加入待播') +
+      btn('to', 'FolderPlus', '添加到歌单') +
       (page.id === 'local' || page.local || (page.id === 'likes' && !c.profile.logged)
         ? btn('forget', 'Trash2', '移出曲库')
-        : btn('to', 'FolderPlus', '添加到歌单')) +
+        : '') +
       (canModify(selected()) ? btn('transfer', 'MoveRight', '移动') + btn('delSong', 'Trash2', '移除') : '') +
       btn('batch', 'X', '', '完成')
 }
@@ -594,14 +630,14 @@ function context(k, anchor, q = false) {
         ? btn('insert:' + k, 'ListPlus', '在此之后插歌') + btn('remove:' + k, 'X', '从队列移除')
         : btn('append:' + k, 'ListEnd', '加入待播清单')) +
       '<hr>' +
+      btn('to:' + k, 'FolderPlus', '添加到歌单') +
+      (!q && canModify([k])
+        ? btn('transfer:' + k, 'MoveRight', '移动到歌单') + btn('delSong:' + k, 'Trash2', '从歌单移除')
+        : '') +
       (t.source === 2
-        ? btn('reveal:' + k, 'FolderOpen', '在 Finder 中显示') + btn('forget:' + k, 'Trash2', '移出本地曲库')
-        : btn('to:' + k, 'FolderPlus', '添加到歌单') +
-          (!q && canModify([k])
-            ? btn('transfer:' + k, 'MoveRight', '移动到歌单') + btn('delSong:' + k, 'Trash2', '从歌单移除')
-            : '') +
-          btn('artist:' + k, 'UserRound', '查看歌手') +
-          btn('album:' + k, 'Disc3', '查看专辑')),
+        ? btn('reveal:' + k, 'FolderOpen', '在 Finder 中显示') +
+          (!page.list?.bound ? btn('forget:' + k, 'Trash2', '移出本地曲库') : '')
+        : btn('artist:' + k, 'UserRound', '查看歌手') + btn('album:' + k, 'Disc3', '查看专辑')),
   )
 }
 let editing,
@@ -678,10 +714,16 @@ function destination(k, move) {
   const keys = selected(k)
   if (!keys.length) return toast('请先选择歌曲')
   if (savingList || savingOrder) return toast('请等待歌单保存完成')
-  if (keys.some((key) => song(key)?.source === 2)) return toast('本地歌曲可加入待播清单或本地喜欢')
   editing = beginEdit(keys, move ? page.list.key : '')
   const mixed = editing.tracks.some((t) => t.source !== editing.tracks[0].source)
-  return destinationPanel(editing, move ? page.list.source : mixed ? cfg.source : editing.tracks[0].source)
+  return destinationPanel(
+    editing,
+    move
+      ? page.list.source
+      : mixed || editing.tracks[0].source === 2
+        ? (page.list?.source ?? cfg.source)
+        : editing.tracks[0].source,
+  )
 }
 function play(key) {
   if (page.id === 'queue') return playerAction('playQ', key)
@@ -697,13 +739,25 @@ function imported(r) {
   save()
   return go({ id: 'local', title: '本地音乐' }, page?.id !== 'local')
 }
-function match() {
+async function match() {
   const t = c.state.track
-  if (!t || t.source !== 2) return
-  modal(
-    `<h2>匹配在线歌词</h2><header><input type="search" id="words" value="${esc(t.name + ' ' + (t.artists === '未知艺术家' ? '' : t.artists))}">${btn('lookup:0', '', '网易云')}${btn('lookup:1', '', 'QQ 音乐')}</header><div class="options" id="versions"></div>${btn('resetLrc', 'RotateCcw', '恢复自动匹配')}</span>`,
-  )
+  if (!t) return
+  const ticket = ++matches,
+    lyric = currentLyrics()
+  const provider = t.source === 2 ? cfg.source : lyric.available ? t.source : 1 - t.source
+  const query = await rpc('lyricQuery', { key: t.key }).catch(() => null)
+  if (ticket !== matches || c.state.track?.key !== t.key) return
+  const value = typeof query === 'string' ? query : t.name + ' ' + t.artists
+  modal(`<section id="lyricMatch"><h2>匹配歌词</h2><p>当前歌词 · ${esc(lyric.source || '暂无歌词')}</p>
+    <header><input aria-label="搜索歌名与歌手" type="search" id="words" autocomplete="off" value="${esc(value)}">${btn('findLyrics', 'Search', '搜索')}</header>
+    ${tabs('lookup', provider)}<div class="options" id="versions"></div>
+    <small id="matchStatus" role="status">更换歌词会保留音源与播放进度</small>
+    ${btn('resetLrc', 'RotateCcw', t.source === 2 ? '重新自动匹配' : '恢复原版歌词')}</section>`)
   dialog.dataset.song = t.key
+  dialog.dataset.provider = String(provider)
+  $('#words').focus()
+  $('#words').select()
+  if (value.trim()) return action('lookup:' + provider)
 }
 async function action(act, el) {
   const [op, k] = act.split(':')
@@ -714,7 +768,7 @@ async function action(act, el) {
       return handleUpdate(k)
     case 'changes':
       return modal(
-        '<h2>1.2.15 · Mac 修订 6</h2><p>支持跨平台歌单、仅看跨平台、歌单排序与备份。搜索后可切换两个平台。在播放设置中管理智能音源补全和平台顺序。</p><p>QQ 音乐副歌可参考同一录音或重复歌词。设计师配色新增白底流光沉浸。</p><p>新增「版本与更新」。在设置顶部或应用菜单中检查更新，查看版本说明、一键升级，支持暂停和继续下载。</p><p>沉浸歌词与纯享封面页静置 3.5 秒后，封面、歌名和歌手同步下沉。移动鼠标即可唤回播放控制。可在设置中分别关闭自动隐藏。</p><p>多位歌手保持在同一行，点击人数可查看完整名单。长歌单和待播队列按可见区域加载，减少滚动和切歌时的卡顿。</p><p>主页和歌词页随专辑封面变色。点击歌词页的封面进入纯享模式，再点一次回到歌词。</p><p>长歌词按可见范围绘制，支持拖动浏览、逐字高亮和单曲校时。</p><p>「独占 · 开」表示已获得设备。「待机」表示播放时申请，暂停后释放。「共享」表示系统未授予独占。</p>',
+        '<h2>1.2.17 · Mac 修订 7</h2><p>重做沉浸歌词的逐字渐亮、抬升回落、分行跟随和景深。歌曲可手动匹配两个平台的歌词，保留原播放音源。</p><p>新增输出设备选择、本地音乐加入歌单和本机备份恢复。支持预览 JSON 与补入缺失的本机排序。</p><p>支持跨平台歌单、仅看跨平台、歌单排序与备份。搜索后可切换两个平台。在播放设置中管理智能音源补全和平台顺序。</p><p>QQ 音乐副歌可参考同一录音或重复歌词。设计师配色新增白底流光沉浸。</p><p>新增「版本与更新」。在设置顶部或应用菜单中检查更新，查看版本说明、一键升级，支持暂停和继续下载。</p><p>沉浸歌词与纯享封面页静置 3.5 秒后，封面、歌名和歌手同步下沉。移动鼠标即可唤回播放控制。可在设置中分别关闭自动隐藏。</p><p>多位歌手保持在同一行，点击人数可查看完整名单。长歌单和待播队列按可见区域加载，减少滚动和切歌时的卡顿。</p><p>主页和歌词页随专辑封面变色。点击歌词页的封面进入纯享模式，再点一次回到歌词。</p><p>长歌词按可见范围绘制，支持拖动浏览、逐字高亮和单曲校时。</p><p>「独占 · 开」表示已获得设备。「待机」表示播放时申请，暂停后释放。「共享」表示系统未授予独占。</p>',
       )
     case 'dataFolder':
       return rpc('dataFolder')
@@ -922,6 +976,21 @@ async function action(act, el) {
       }
       return
     }
+    case 'refreshDevices':
+      return outputDevices()
+    case 'previewLists':
+      return previewLists(el)
+    case 'restoreLists': {
+      const counts = await restoreLists()
+      if (!counts) return
+      for (const p of new Set([...cards.values(), ...c.mine, page.orderPage?.list]))
+        if (p && Object.hasOwn(counts, p.key)) {
+          p.importedCount = counts[p.key]
+          p.totalTrackCount = p.trackCount + p.importedCount
+        }
+      sidebar()
+      return
+    }
     case 'exportLists':
       return exportLists(el)
     case 'importFilter':
@@ -1119,28 +1188,57 @@ async function action(act, el) {
       return dialog.close()
     case 'match':
       return match()
+    case 'findLyrics':
+      return action('lookup:' + dialog.dataset.provider)
     case 'lookup': {
-      const n = ++matches
-      $('#versions').innerHTML = busy
-      const list = remember(await rpc('search', { source: +k, text: $('#words').value }))
-      if (n === matches && $('#versions'))
-        $('#versions').innerHTML =
-          list
-            .map((t) =>
-              btn(
-                'version:' + t.key,
-                'Music2',
-                t.name + ' · ' + t.artists + ' · ' + t.album + ' ' + time(t.durationMs / 1000),
-              ),
-            )
-            .join('') || '没有搜索结果'
+      const n = ++matches,
+        box = $('#versions'),
+        text = $('#words').value.trim()
+      if (!text) {
+        box.textContent = '请输入歌名和歌手'
+        return
+      }
+      dialog.dataset.provider = k
+      for (const b of $$('#lyricMatch .source-tabs button'))
+        b.setAttribute('aria-pressed', String(b.dataset.act === 'lookup:' + k))
+      box.innerHTML = busy
+      $('#matchStatus').textContent = '更换歌词会保留音源与播放进度'
+      let list
+      try {
+        list = await rpc('search', { source: +k, text })
+      } catch {
+        if (n === matches && box.isConnected) box.textContent = '查询失败，请重试'
+        return
+      }
+      if (n !== matches || !box.isConnected || !dialog.open) return
+      box.scrollTop = 0
+      box.innerHTML =
+        remember(list)
+          .map(
+            (t) =>
+              `<button data-act="version:${esc(t.key)}">${art(t.cover, 'tiny', t.name)}<span><strong>${esc(t.name)}</strong><small>${esc([t.artists, t.album].filter(Boolean).join(' · '))}</small></span><time>${time(t.durationMs / 1000)}</time></button>`,
+          )
+          .join('') || '没有搜索结果，请修改关键词或切换平台'
       return
     }
     case 'version':
-    case 'resetLrc':
-      dialog.close()
+    case 'resetLrc': {
       if (dialog.dataset.song !== c.state.track?.key) return toast('当前歌曲已切换')
-      return loadLyrics(op === 'version' ? { to: k } : { text: 'reset' })
+      const match = $('#lyricMatch')
+      if (!match || match.inert) return
+      ++matches
+      match.inert = true
+      $('#matchStatus').textContent = '正在获取歌词…'
+      try {
+        await loadLyrics(op === 'version' ? { to: k } : { text: 'reset', flag: c.state.track.source === 2 })
+        if (match.isConnected) dialog.close()
+      } catch (e) {
+        if (match.isConnected) $('#matchStatus').textContent = '没有取得此版本的歌词，请选择其他版本'
+      } finally {
+        match.inert = false
+      }
+      return
+    }
     default:
       return playerAction(op, k, el)
   }
@@ -1257,7 +1355,7 @@ document.onkeydown = guard(async (e) => {
         return searchFor(text)
       }
       if (e.target.id === 'newName') return action('saveList', $('[data-act="saveList"]'))
-      if (e.target.id === 'words') return action('lookup:' + cfg.source)
+      if (e.target.id === 'words' && !e.isComposing) return action('findLyrics')
     }
     return
   }
@@ -1371,6 +1469,13 @@ window.pure.on(
         const box = $('[data-opt=exclusive]')
         if (box) box.checked = data.exclusive
         if ($('#outputText')) $('#outputText').textContent = data.output
+        if (
+          $('#outputDevices') &&
+          !$('#outputDevices').disabled &&
+          data.device != null &&
+          $('#outputDevices').value !== data.device
+        )
+          outputDevices()
       }
     }
     if (kind === 'queue') {
@@ -1393,6 +1498,11 @@ window.pure.on(
       toast('QQ 音乐登录已失效，请在设置中重新扫码')
     }
     if (kind === 'update') syncUpdates(data)
+    if (kind === 'accountRestored') {
+      resetLists()
+      await profile()
+      return
+    }
     if (kind === 'time') progress(data)
     if (kind === 'notice') toast(data)
     if (kind === 'command') await action(data)
@@ -1428,7 +1538,7 @@ async function start() {
   c.queue = remember(init.queue)
   setState(init.state)
   go({ id: 'home' }, false)
-  profile().catch(toast)
+  if (!init.restoring) profile().catch(toast)
   const outcome = await rpc('updateReady')
   if (outcome)
     toast(outcome === 'updated' ? '已更新到 ' + init.update.current : '更新未完成，已恢复到上一版本')

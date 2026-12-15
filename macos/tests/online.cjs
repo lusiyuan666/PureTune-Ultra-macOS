@@ -33,13 +33,17 @@ function request(op, args = {}) {
   })
 }
 async function run() {
-  const samples = []
+  const samples = [],
+    paired = []
   for (const text of ['晴天 周杰伦', '小幸运 田馥甄', 'Drag Me Down', '稻香 周杰伦', '光年之外 邓紫棋']) {
     const [qq, net] = await Promise.all([1, 0].map((source) => request('search', { text, source })))
     assert(qq.length && net.length)
     assert(qq.every((t) => t.source === 1) && net.every((t) => t.source === 0))
     const q = qq.find((t) => t.durationMs > 90000)
-    if (q) samples.push(q)
+    if (q) {
+      samples.push(q)
+      paired.push([q, net[0]])
+    }
   }
   const methods = {}
   for (const item of samples) {
@@ -50,6 +54,29 @@ async function run() {
   }
   console.log('PASS searches on both providers, QQ marker sample', samples.length, methods)
   assert(samples.length >= 3 && Object.keys(methods).some((m) => m !== '无可靠标记'))
+  for (const [index, platform] of [
+    [0, '网易云音乐'],
+    [1, 'QQ 音乐'],
+  ]) {
+    let ok = false
+    for (const pair of paired.slice(0, 3)) {
+      const key = pair[index].key
+      try {
+        const change = await request('lyrics', { key, to: pair[1 - index].key })
+        assert(change.lines.length > 0 && change.source.includes(platform))
+        const same = await request('lyrics', { key })
+        assert.equal(same.source, change.source)
+        const reset = await request('lyrics', { key, text: 'reset' })
+        assert(reset.source !== change.source && (!reset.lines.length || reset.source.includes('原版')))
+        ok = true
+        break
+      } catch (e) {
+        if (e.name === 'AssertionError') throw e
+      }
+    }
+    assert(ok, 'could not confirm lyric source ' + platform)
+  }
+  console.log('PASS real manual lyric match, cached selection and original lyrics on both providers')
   const stale = request('chorus', { key: samples[0].key })
   await request('chorus', { key: '' })
   await stale

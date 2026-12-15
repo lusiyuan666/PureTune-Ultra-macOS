@@ -108,13 +108,33 @@ async function run() {
           case 'smartSource':
             return a.flag
           case 'exportLists':
-            return { songs: 6, lists: 1 }
+            return { songs: 6, lists: 1, ordered: 1 }
+          case 'previewLists':
+            return {
+              ticket: 'preview',
+              songs: 3,
+              orders: 1,
+              duplicates: 2,
+              conflicts: 1,
+              skippedFiles: 1,
+              unmatched: 0,
+              lists: [
+                { source: 0, name: '海边公路', added: 3, duplicates: 2, restoreOrder: true },
+                { source: 1, name: '晚间电台', localFiles: 1, keepOrder: true },
+              ],
+            }
+          case 'restoreLists':
+            return { applied: a.flag, counts: {} }
+          case 'outputDevices':
+            return { devices: [{ id: 'speakers', name: '内建扬声器' }], selected: '' }
+          case 'setOutput':
+            return a.key
           case 'chorus':
             return a.key ? { start: 42, reason: '歌词估算' } : null
           case 'lyrics':
             return { lines: [], source: '测试' }
           case 'local':
-            return { songs: [] }
+            return { songs: [{ ...seed(0, 123), source: 2, key: '2-123', name: '海风', format: 'WAV' }] }
           default:
             return []
         }
@@ -178,6 +198,18 @@ async function run() {
     assert(await w.locator('[data-act=syncOrder]').isEnabled())
     await click('syncOrder')
     await click('exportLists')
+    await click('previewLists')
+    await w.locator('#restoreReview').waitFor()
+    await shot('preview')
+    await click('closeDialog')
+    await w.waitForFunction(() => !document.querySelector('dialog').open)
+    await click('previewLists')
+    await click('restoreLists')
+    const choices = (await calls()).filter((e) => e.op === 'restoreLists')
+    assert.deepEqual(
+      choices.map((x) => x.a.flag),
+      [false, true],
+    )
     await w.locator('[data-opt=smartSource]').uncheck()
     await w.waitForFunction(() => JSON.parse(localStorage.preferences).smartSource === false)
     for (const palette of ['Dynamic', 'DynamicLight']) {
@@ -211,6 +243,27 @@ async function run() {
     console.log(
       'PASS batch routing, drag, sync context, export action, light/dark, delayed search, source isolation and fallback preference',
     )
+    await w.locator('#outputDevices').selectOption('speakers')
+    await w.waitForFunction(async () =>
+      (await window.pure.invoke('events')).some((e) => e.op === 'setOutput' && e.a.key === 'speakers'),
+    )
+    await click('nav:local')
+    await rows.first().waitFor()
+    await click('more:2-123')
+    await click('to:2-123')
+    await w.locator('#destOptions [data-act="target:1/1"]').waitFor()
+    assert.match(await w.locator('.dest-note').innerText(), /文件引用/)
+    await shot('local')
+    await click('target:1/1')
+    await w.waitForFunction(async () =>
+      (await window.pure.invoke('events')).some(
+        (e) => e.op === 'edit' && e.a.keys[0] === '2-123' && e.a.to === '1/1',
+      ),
+    )
+    await click('batch')
+    assert(await w.locator('#batch [data-act=to]').isVisible())
+    await click('batch')
+    console.log('PASS preview and choice, device menu, local file playlist and batch controls')
     await w.evaluate(async () => {
       const { setState, ctx } = await import('./player.js')
       setState({

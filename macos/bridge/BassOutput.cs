@@ -2,7 +2,7 @@ using System.Runtime.InteropServices;
 
 namespace CloudLitePlayer.Services;
 
-// Register an AUHAL instance on the default Core Audio device. Never call a shared endpoint exclusive unless
+// Register an AUHAL instance on the chosen Core Audio device. Never call a shared endpoint exclusive unless
 // the HAL independently confirms that this process owns the hog.
 internal sealed class BassOutput
 {
@@ -67,9 +67,38 @@ internal sealed class BassOutput
     }
     private static int DefaultOutput => Read(1, 0x644f7574, 0); // dOut
     private static int Owner(int id) => Read(id, 0x6f696e6b, -2); // oink
-    public static bool TryGetFreeEndpoint(out int id, out string error)
+    [DllImport("ptoutput")] static extern int PTDevices([Out] int[]? devices, uint capacity);
+    [DllImport("ptoutput")] static extern int PTDeviceInfo(int device, [Out] byte[] uid, [Out] byte[] name, uint capacity);
+    internal sealed record Endpoint(string Id, string Name, int Device);
+    internal static List<Endpoint> ListDevices()
     {
-        id = DefaultOutput;
+        int count = PTDevices(null,0);
+        if (count is < 0 or > 4096) throw new IOException("无法读取设备列表");
+        var devices = new int[count+8];
+        count = PTDevices(devices,(uint)devices.Length);
+        if (count < 0 || count > devices.Length) throw new IOException("设备已变化，请刷新");
+        List<Endpoint> endpoints = [];
+        var uid = new byte[2048];
+        var name = new byte[2048];
+        foreach (int id in devices.Take(count))
+        {
+            if (Read(id,0x6c69766e,0)==0 || PTDeviceInfo(id,uid,name,2048)==0) continue;
+            string key = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(uid.AsSpan(0,Array.IndexOf(uid,(byte)0))));
+            endpoints.Add(new(key,System.Text.Encoding.UTF8.GetString(name,0,Array.IndexOf(name,(byte)0)),id));
+        }
+        return endpoints;
+    }
+    internal string SelectedId { get; set; } = "";
+    internal static int Resolve(string id)
+    {
+        if (string.IsNullOrEmpty(id)) return DefaultOutput;
+        try { return ListDevices().FirstOrDefault(device => device.Id == id)?.Device ?? 0; }
+        catch (IOException) { return 0; }
+    }
+    internal bool SelectedUnavailable => SelectedId.Length != 0 && Resolve(SelectedId)==0;
+    public bool TryGetFreeEndpoint(out int id, out string error)
+    {
+        id = Resolve(SelectedId);
         error = id == 0 ? "没有可用的默认设备" : Owner(id) switch
         {
             -2 => "此设备不支持独占",
@@ -84,12 +113,13 @@ internal sealed class BassOutput
     {
         // macOS temporarily routes the system default away from a hogged
         // device. On a very fast switch, let the route settle before opening.
-        if (releasedAt != 0 && configuredDevice != 0 && Environment.TickCount64 - releasedAt < 350)
+        if (SelectedId.Length == 0 && releasedAt != 0 && configuredDevice != 0 && Environment.TickCount64 - releasedAt < 350)
         {
             for(int i=0;i<30 && DefaultOutput!=configuredDevice &&
                 Read(configuredDevice,0x6c69766e,0)!=0; i++) Thread.Sleep(10);
         }
-        int id = DefaultOutput;
+        int id = Resolve(SelectedId);
+        if(id==0){error="音频输出设备不可用";return false;}
         if (exclusive)
         {
             if (!TryGetFreeEndpoint(out id, out error)) return false;
@@ -112,7 +142,7 @@ internal sealed class BassOutput
         }
         if (exclusive)
         {
-            if (id != DefaultOutput || !SetHog(id, true))
+            if (id != Resolve(SelectedId) || !SetHog(id, true))
             {
                 Close();
                 error = "系统未授予独占权限";
@@ -138,10 +168,10 @@ internal sealed class BassOutput
             // and rate, not the fallback route used by all other applications.
             if (opened != Generation || !running) return;
             bool lost = heldOutput == id ? Owner(id) != Environment.ProcessId :
-                DefaultOutput != id && Environment.TickCount64 - releasedAt > 450;
-            if (lost || Read(id,0x6c69766e,1)==0 || PTOutputRate(id)!=rate)
+                SelectedId.Length == 0 && DefaultOutput != id && Environment.TickCount64 - releasedAt > 450;
+            if (lost || Read(id,0x6c69766e,0)==0 || PTOutputRate(id)!=rate)
                 DeviceChanged?.Invoke(opened);
-        }, null, 1200, 1200);
+        }, null, 550, 550);
         error = "";
         return true;
     }

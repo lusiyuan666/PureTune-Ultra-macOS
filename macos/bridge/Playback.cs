@@ -28,7 +28,7 @@ internal sealed partial class Core
     bool resolving, spectrum;
     long lastUpdate;
     record Snapshot(List<TrackItem> Queue, string? Current, double Position, double Volume,
-        PlayMode Mode, bool Exclusive, AudioQuality[] Quality, string[] LocalHearts, List<TrackItem>? Recent = null);
+        PlayMode Mode, bool Exclusive, AudioQuality[] Quality, string[] LocalHearts, List<TrackItem>? Recent = null, string? Device = null);
     static string Key(TrackItem t) => $"{(int)t.Source}-{t.Id}";
     static string? CurrentKey(TrackItem? t) => t == null ? null : Key(t);
 
@@ -48,7 +48,7 @@ internal sealed partial class Core
         try
         {
             var state = new Snapshot(player.Queue.ToList(), CurrentKey(player.CurrentTrack), Position,
-                player.Volume, player.Mode, player.ExclusiveRequested, preference, hearts.Where(k => k.StartsWith("2-")).ToArray(),recent);
+                player.Volume, player.Mode, player.ExclusiveRequested, preference, hearts.Where(k => k.StartsWith("2-")).ToArray(),recent,player.OutputDeviceId);
             File.WriteAllText(path + ".tmp", JsonSerializer.Serialize(state, Json));
             File.Move(path + ".tmp", path, true);
         }
@@ -62,12 +62,12 @@ internal sealed partial class Core
         return new { track = t == null ? null : Song(t), playing = player.IsPlaying, resolving,
             volume = player.Volume, mode = (int)player.Mode, preferences = preference, position = Position,
             duration = player.IsCurrentTrackLoaded ? player.Duration.TotalSeconds : (t?.DurationMs ?? 0) / 1000d,
-            exclusive = player.ExclusiveRequested, active = player.ExclusiveActive, output = player.OutputDescription,
+            exclusive = player.ExclusiveRequested, active = player.ExclusiveActive, device = player.OutputDeviceId, output = player.OutputDescription,
             quality = t == null ? "" : qualities.GetValueOrDefault(Key(t), "") };
     }
     public Core()
     {
-        matcher = new(qq, net, Path.Combine(AppPaths.DataDirectory, "Lyrics"));
+        matcher = new(qq, net, Path.Combine(AppPaths.DataDirectory, "Lyrics")) { OriginalQQ = SharedLyrics };
         try
         {
             if (File.Exists(path) && JsonSerializer.Deserialize<Snapshot>(File.ReadAllText(path), Json) is { } saved)
@@ -77,7 +77,7 @@ internal sealed partial class Core
                 if(saved.Recent != null) recent.AddRange(saved.Recent.Take(100));
                 player.Volume = saved.Volume;
                 player.Mode = saved.Mode;
-                player.RestoreOutputPreference(saved.Exclusive);
+                player.RestoreOutputPreference(saved.Exclusive,saved.Device);
                 if (saved.Queue.FirstOrDefault(t => Key(t) == saved.Current) is { } current)
                 {
                     player.SetQueueAndSelect(saved.Queue, current);
@@ -97,13 +97,13 @@ internal sealed partial class Core
         player.RequestPlayTrack += t => _ = Play(t);
         player.RequestNextPrefetch += t => _ = Prefetch(t);
         player.GaplessTrackAdvanced += t => { Record(t); Changed(); Save(); };
-        player.OutputFallback += text => { Notice(text); Changed(); };
+        player.OutputFallback += text => { Notice(text); Changed(); Save(); };
         player.PlaybackError += Notice;
         player.StreamReconnectRequested += (t, pos) => { net.InvalidateSongUrl(t.Id); _ = Play(t, pos.TotalSeconds); };
         player.PositionUpdated += (pos, dur) =>
         {
             long now = Environment.TickCount64;
-            if (now - lastUpdate < 85) return;
+            if (now - lastUpdate < 25) return;
             lastUpdate = now;
             bool measured = spectrum && player.TryGetSpectrum(fft);
             double peak = measured ? Math.Min(1,fft[1]*4) : 0;
@@ -228,6 +228,17 @@ internal sealed partial class Core
                 break;
             case "volume": player.Volume = a.Value; break;
             case "mode": player.Mode = (PlayMode)(((int)player.Mode + 1) % 3); break;
+            case "outputDevices":
+                var outputs = await Task.Run(BassOutput.ListDevices);
+                return new { selected = player.OutputDeviceId, devices = outputs.Select(d=>new { d.Id,d.Name }) };
+            case "setOutput":
+                if (a.Key.Length != 0 && (a.Key.Length != 64 || !a.Key.All(Uri.IsHexDigit)))
+                    throw new UserError("请从列表选择输出设备");
+                var failure = await Task.Run(() => player.SetOutputDevice(a.Key, out var message) ? "" : message);
+                Save();
+                Changed();
+                if (failure.Length > 0) throw new UserError(failure);
+                return player.OutputDeviceId;
             case "exclusive":
                 if (!player.SetExclusive(a.Flag, out var error)) { Changed(); throw new UserError(error); }
                 Save();

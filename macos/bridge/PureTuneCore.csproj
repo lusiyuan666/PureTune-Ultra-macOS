@@ -7,13 +7,13 @@
     <DefineConstants>$(DefineConstants);PURETUNE_MAC</DefineConstants>
     <Root>../../CloudLitePlayer</Root>
     <S>$(Root)/Services</S>
-    <Version>1.2.15</Version>
+    <Version>1.2.17</Version>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="$(Root)/Models/*.cs" />
     <Compile Include="$(S)/AppPaths.cs;$(S)/DiagnosticLogger.cs;$(S)/PlaybackPreparation.cs;$(S)/AudioPlayerService.cs;$(S)/BassGaplessEngine.cs"/>
-    <Compile Include="$(S)/CrossPlaylistStore.cs;$(S)/ChorusLocator.cs;$(S)/SavedTrackSnapshot.cs;$(S)/RecordingMatcher.cs"/>
+    <Compile Include="$(S)/CrossPlaylistStore.cs;$(S)/CrossPlaylistBackup.cs;$(S)/ChorusLocator.cs;$(S)/SavedTrackSnapshot.cs;$(S)/RecordingMatcher.cs"/>
     <Compile Include="$(S)/ColorExtractor.cs;$(S)/LiquidGlassService.cs"/>
     <Compile Include="$(S)/LocalMusic*.cs;$(S)/LocalArtwork.cs;$(S)/LocalLyricsMatcher.cs;$(S)/NcmAudioService.cs"/>
     <Compile Include="$(S)/Netease*.cs;$(S)/QQMusicApiClient.cs;$(S)/PlaylistSongEditor.cs;$(S)/QrcDecoder.cs;$(S)/LrcParser.cs;$(S)/LyricSweep.cs"/>

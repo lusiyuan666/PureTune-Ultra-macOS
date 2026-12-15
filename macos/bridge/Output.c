@@ -43,6 +43,33 @@ static OSStatus render(void *context, AudioUnitRenderActionFlags *flags,
     return noErr;
 }
 
+// Enumeration runs on a worker, never on the render callback. Numeric
+// AudioObjectIDs can be reused. Persist only a digest of the hardware UID.
+int PTDevices(AudioDeviceID *devices, UInt32 capacity) {
+    AudioObjectPropertyAddress key = {kAudioHardwarePropertyDevices,kAudioObjectPropertyScopeGlobal,kAudioObjectPropertyElementMain};
+    UInt32 bytes = 0;
+    if (AudioObjectGetPropertyDataSize(kAudioObjectSystemObject,&key,0,NULL,&bytes)) return -1;
+    if (!devices || bytes > capacity*sizeof(*devices)) return (int)(bytes/sizeof(*devices));
+    if (AudioObjectGetPropertyData(kAudioObjectSystemObject,&key,0,NULL,&bytes,devices)) return -1;
+    return (int)(bytes/sizeof(*devices));
+}
+static int textProperty(AudioDeviceID device, AudioObjectPropertySelector selector, char *out, UInt32 cap) {
+    AudioObjectPropertyAddress key = {selector,kAudioObjectPropertyScopeGlobal,kAudioObjectPropertyElementMain};
+    CFStringRef value = NULL;
+    UInt32 bytes = sizeof(value);
+    if (AudioObjectGetPropertyData(device,&key,0,NULL,&bytes,&value) || !value) return 0;
+    int ok=CFStringGetCString(value,out,cap,kCFStringEncodingUTF8);
+    CFRelease(value);
+    return ok && out[0];
+}
+int PTDeviceInfo(AudioDeviceID device,char *uid,char *name,UInt32 capacity) {
+    AudioObjectPropertyAddress key = {kAudioDevicePropertyStreams,kAudioDevicePropertyScopeOutput,kAudioObjectPropertyElementMain};
+    UInt32 bytes=0;
+    if (AudioObjectGetPropertyDataSize(device,&key,0,NULL,&bytes) || !bytes) return 0;
+    return textProperty(device,kAudioDevicePropertyDeviceUID,uid,capacity) &&
+        textProperty(device,kAudioObjectPropertyName,name,capacity);
+}
+
 int PTOutputRate(AudioDeviceID device) {
     AudioObjectPropertyAddress address = {kAudioDevicePropertyNominalSampleRate,
         kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};

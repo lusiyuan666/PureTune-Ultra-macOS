@@ -1,3 +1,4 @@
+import { focus, bands, step, syllable } from './lyric-motion.js'
 import { $, esc } from './ui-kit.js'
 
 // Binary search also handles rewinds, timing offsets and duplicate timestamps.
@@ -22,6 +23,15 @@ export class LyricViewport {
     this.view = $('#rolling')
     this.nodes = new Map()
     this.rows = []
+    this.reduced = matchMedia('(prefers-reduced-motion: reduce)')
+    this.reduced.addEventListener('change', () => {
+      this.stop()
+      for (const node of this.nodes.values()) {
+        node.cursor = 0
+        for (const w of node.parts) w.el.style.transform = ''
+      }
+      if (this.rows.length && !this.view.classList.contains('browse')) this.center()
+    })
     this.view.addEventListener(
       'scroll',
       () => {
@@ -29,29 +39,32 @@ export class LyricViewport {
         this.pending = requestAnimationFrame(() => {
           this.pending = 0
           if (this.rows.length && (this.view.scrollTop < this.low || this.view.scrollTop > this.high))
-            this.render(this.indexAt(this.view.scrollTop + this.view.clientHeight * 0.45))
+            this.render(this.indexAt(this.view.scrollTop + this.view.clientHeight * focus))
         })
       },
       { passive: true },
     )
   }
   reset(rows, empty) {
+    this.stop()
     this.nodes.clear()
     this.active = -2
     this.rows = rows
-    this.box.style.setProperty('--size', this.cfg.size / 100)
+    this.scale =
+      Math.round(
+        Math.min(3.5, Math.max(0.72, Math.min(innerWidth / 1160, innerHeight / 740))) * this.cfg.size * 10,
+      ) / 1000
+    this.em = 31 * this.scale
+    this.box.style.setProperty('--em', this.em + 'px')
     this.box.innerHTML = rows.length ? '' : empty
     this.view.scrollTo({ top: 0, behavior: 'instant' })
     this.viewHeight = this.view.clientHeight
-    this.pad = this.viewHeight * 0.45
-    this.gap = Math.round(innerHeight * 0.02)
-    this.estimate = Math.max(
-      38,
-      (Math.min(48, Math.max(22, innerWidth * 0.0255)) * 1.23 * this.cfg.size) / 100 + innerHeight * 0.046,
-    )
+    this.pad = this.viewHeight * focus
+    this.gap = 18 * this.scale
+    this.estimate = 71 * this.scale
     this.tree = new Float64Array(rows.length + 1)
     this.heights = new Map()
-    this.box.style.height = rows.length ? this.y(rows.length) + this.viewHeight * 0.56 + 'px' : ''
+    this.box.style.height = rows.length ? this.y(rows.length) + this.viewHeight * (1 - focus) + 'px' : ''
     if (rows.length) this.render(0)
   }
   y(i) {
@@ -76,6 +89,7 @@ export class LyricViewport {
       b = Math.min(this.rows.length, target + range + 1)
     for (const [i, node] of this.nodes) {
       if (i < a || i >= b) {
+        node.glide?.cancel()
         node.remove()
         this.nodes.delete(i)
       }
@@ -88,7 +102,7 @@ export class LyricViewport {
         node = document.createElement('button')
       node.dataset.act = 'jump:' + i
       node.className = 'line'
-      node.innerHTML = `<b>${this.words(line)}</b>${this.cfg.roman && line.romanization ? '<small>' + esc(line.romanization) + '</small>' : ''}${this.cfg.translate && line.translation ? '<small>' + esc(line.translation) + '</small>' : ''}`
+      node.innerHTML = `<span class="verse"><b>${this.words(line)}</b>${this.cfg.roman && line.romanization ? '<small>' + esc(line.romanization) + '</small>' : ''}${this.cfg.translate && line.translation ? '<small>' + esc(line.translation) + '</small>' : ''}</span>`
       node.parts = [...node.querySelectorAll('[data-ms]')].map((el) => ({
         el,
         start: Number(el.dataset.ms),
@@ -102,11 +116,28 @@ export class LyricViewport {
     }
     for (const i of added) {
       const h = this.nodes.get(i).offsetHeight + this.gap
+      // Measure each fragment once, before any transformed rows animate.
+      const parts = this.nodes.get(i).parts
+      let total = 0
+      for (let n = 0; n < parts.length; n++) {
+        const word = parts[n]
+        const width = word.el.offsetWidth
+        word.offset = total
+        total += width
+        if (!word.el.hasAttribute('data-more')) {
+          for (let j = n; j >= 0; j--) {
+            parts[j].width = total
+            parts[j].feather = Math.min(this.em * 0.32, total * 0.45)
+            if (parts[j].offset === 0) break
+          }
+          total = 0
+        }
+      }
       const delta = h - (this.heights.get(i) ?? this.estimate)
       this.heights.set(i, h)
       for (let j = i + 1; j < this.tree.length; j += j & -j) this.tree[j] += delta
     }
-    this.box.style.height = this.y(this.rows.length) + this.viewHeight * 0.56 + 'px'
+    this.box.style.height = this.y(this.rows.length) + this.viewHeight * (1 - focus) + 'px'
     for (const [i, node] of this.nodes) node.style.top = this.y(i) + 'px'
     this.low = a === 0 ? -Infinity : this.y(a) + this.viewHeight * 0.25
     this.high = b === this.rows.length ? Infinity : this.y(b) - this.viewHeight * 1.25
@@ -116,15 +147,21 @@ export class LyricViewport {
   }
   highlight() {
     for (const [i, node] of this.nodes) {
-      const d = Math.abs(i - Math.max(this.active, 0))
-      if (node.distance !== d) {
+      const d = Math.min(7, Math.abs(i - Math.max(0, this.active)))
+      const active = i === this.active
+      const [radius, opacity] = bands[d]
+      if (node.distance !== d || node.singing !== active) {
         node.distance = d
+        node.singing = active
+        // WPF blur radius covers ~3 standard deviations. CSS uses sigma.
         node.style.setProperty(
           '--blur',
-          (this.cfg.blurEnabled === false ? 0 : (Math.min(7, d * 1.5) * this.cfg.blur) / 100) + 'px',
+          (this.cfg.blurEnabled === false ? 0 : (radius * this.scale * this.cfg.blur) / 300) + 'px',
         )
+        node.style.setProperty('--depth', this.active < 0 && i === 0 && node.parts.length ? 0.47 : opacity)
+        node.classList.toggle('active', active)
+        node.classList.toggle('lead', !active && i === 0 && this.active < 0)
       }
-      node.classList.toggle('active', i === this.active)
     }
   }
   move(i, browse) {
@@ -133,36 +170,90 @@ export class LyricViewport {
     if (!browse) this.center()
     this.highlight()
   }
+  residual(node) {
+    if (!node?.glide) return 0
+    const t = node.glide.effect.getComputedTiming().progress
+    return t == null ? 0 : node.start * (1 - t)
+  }
+  stop() {
+    for (const node of this.nodes.values()) {
+      node.glide?.cancel()
+      node.glide = null
+    }
+    this.anchor = null
+  }
+  interrupt() {
+    const pos = this.view.scrollTop - this.residual(this.nodes.get(this.anchor))
+    this.stop()
+    this.view.scrollTop = pos
+    return this.view.scrollTop
+  }
   center() {
-    if (!this.rows.length) return
+    if (!this.rows.length || !this.viewHeight) return
     const i = Math.max(0, this.active)
+    const adjacent = this.anchor != null && Math.abs(i - this.anchor) === 1
     if (!this.nodes.has(i) || this.y(i) - this.pad > this.high || this.y(i) - this.pad < this.low)
       this.render(i)
     const top = this.y(i) - this.pad + (this.heights.get(i) - this.gap) / 2
-    const delta = top - this.view.scrollTop
-    if (Math.abs(delta) < 1) return
-    const instant =
-      Math.abs(delta) > this.viewHeight * 0.95 || matchMedia('(prefers-reduced-motion:reduce)').matches
-    this.view.scrollTo({ top, behavior: instant ? 'instant' : 'smooth' })
+    const old = this.view.scrollTop
+    if (Math.abs(top - old) < 0.6 && i === this.anchor) return
+    const carry = new Map()
+    for (const [n, node] of this.nodes) if (node.glide) carry.set(n, this.residual(node))
+    this.stop()
+    this.anchor = i
+    // Move layout once. Animate only composited offsets, preserving the
+    // previous presentation if a new cue arrives during a tall step.
+    this.view.scrollTop = top
+    if (this.reduced.matches) return
+    const delta = this.view.scrollTop - old
+    const transition = step(
+      delta,
+      this.viewHeight,
+      adjacent,
+      (this.rows[i + 1]?.ms ?? Infinity) - this.rows[i].ms,
+    )
+    for (const [n, node] of this.nodes) {
+      const shift = transition.shift(carry.get(n) || 0)
+      const y = this.y(n) - top
+      const margin = Math.max(Math.abs(shift), transition.limit) + 32
+      if (Math.abs(shift) < 0.25 || y > this.viewHeight + margin || y + this.heights.get(n) < -margin)
+        continue
+      node.start = shift
+      node.glide = node.animate(
+        [{ transform: 'translateY(' + shift + 'px)' }, { transform: 'translateY(0px)' }],
+        {
+          duration: transition.duration,
+          delay: transition.delay(n - i),
+          fill: 'backwards',
+          easing: 'cubic-bezier(.24,.04,.19,1)',
+        },
+      )
+    }
   }
   sweep(ms) {
     const node = this.nodes.get(this.active)
-    if (!node || !node.parts.length) return
-    // Skip finished syllables. On rewind reset even future syllables so
-    // returning to a previously highlighted line doesn't leave it filled.
+    if (!node?.parts.length) return
     const reset = ms < node.lastTime
     if (reset) node.cursor = 0
     node.lastTime = ms
-    for (let i = node.cursor; i < node.parts.length; i++) {
-      const w = node.parts[i]
-      if (!reset && node.ordered && w.start > ms) break
-      const p = Math.max(0, Math.min(1, (ms - w.start) / w.duration))
-      if (p === 1 && node.cursor === i) node.cursor++
-      const amount = Math.round(p * 100)
-      if (w.amount === amount) continue
-      w.amount = amount
-      w.el.style.setProperty('--amount', amount + '%')
-      w.el.style.transform = p === 0 || p === 1 ? '' : `translateY(${-2 * Math.sin(Math.PI * p)}px)`
+    const reduced = this.reduced.matches
+    for (let n = node.cursor; n < node.parts.length; n++) {
+      const w = node.parts[n]
+      const elapsed = ms - w.start
+      if (!reset && node.ordered && elapsed < 0) break
+      const { ink, y, scale, done } = syllable(elapsed, w.duration)
+      if (done && node.cursor === n) node.cursor++
+      if (w.ink !== ink) {
+        const edge = ink * (w.width + w.feather) - w.offset
+        w.el.style.backgroundImage =
+          'linear-gradient(90deg,white ' + (edge - w.feather) + 'px,rgba(255,255,255,.467) ' + edge + 'px)'
+        w.ink = ink
+      }
+      if (!reduced) {
+        w.el.style.transform = y
+          ? 'translateY(' + -Math.min(1.8, this.em * 0.038) * y + 'px) scale(' + scale + ')'
+          : ''
+      }
     }
   }
 }

@@ -41,7 +41,7 @@ internal static class MacNetwork
 }
 
 // Electron wraps the random key using safeStorage. It is sent over the private
-// pipe before client construction, never in argv, the environment or a renderer.
+// pipe after the local player starts, never in argv, the environment or a renderer.
 internal static class SessionFile
 {
     public static byte[]? Key;
