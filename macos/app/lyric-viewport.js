@@ -152,6 +152,8 @@ export class LyricViewport {
       const [radius, opacity] = bands[d]
       if (node.distance !== d || node.singing !== active) {
         node.distance = d
+        if (active) node.classList.remove('leaving')
+        else if (node.singing && !this.reduced.matches) node.classList.add('leaving')
         node.singing = active
         // WPF blur radius covers ~3 standard deviations. CSS uses sigma.
         node.style.setProperty(
@@ -246,7 +248,11 @@ export class LyricViewport {
       if (w.ink !== ink) {
         const edge = ink * (w.width + w.feather) - w.offset
         w.el.style.backgroundImage =
-          'linear-gradient(90deg,white ' + (edge - w.feather) + 'px,rgba(255,255,255,.467) ' + edge + 'px)'
+          'linear-gradient(90deg,var(--lyric-ink) ' +
+          (edge - w.feather) +
+          'px,var(--lyric-faint) ' +
+          edge +
+          'px)'
         w.ink = ink
       }
       if (!reduced) {

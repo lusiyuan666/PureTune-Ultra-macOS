@@ -110,7 +110,7 @@ async function manifest(url, channel, signal) {
   }
   return verifyEnvelope(Buffer.concat(chunks).toString(), channel)
 }
-async function lookup(channel, signal) {
+async function lookup(channel, signal, current) {
   if (!['stable', 'beta'].includes(channel)) invalid()
   const raw = 'https://raw.githubusercontent.com/' + repo + '/main/updates/'
   // Beta also receives the next stable release. Both feeds must independently
@@ -124,7 +124,17 @@ async function lookup(channel, signal) {
     }
   }
   if (channel === 'stable') return stable()
-  const [s, b] = await Promise.all([stable(), manifest(raw + 'beta.json', 'beta', signal)])
+  const [s, b] = await Promise.all([
+    stable(),
+    manifest(raw + 'beta.json', 'beta', signal).catch((error) => {
+      if (error instanceof UpdateError || signal.aborted) throw error
+      return { error }
+    }),
+  ])
+  if (b.error) {
+    if (!signal.aborted && current && compare(s.version, current) > 0) return s
+    throw b.error
+  }
   return compare(b.version, s.version) > 0 ? b : s
 }
 async function digest(file, signal) {

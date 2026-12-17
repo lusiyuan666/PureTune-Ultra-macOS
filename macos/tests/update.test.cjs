@@ -196,3 +196,27 @@ test('a blocked cache path cannot prevent startup or silently lose user choices'
   assert.equal(m.view().channel, 'stable')
   assert.equal(fs.readFileSync(path.join(home, 'Updates'), 'utf8'), 'unrelated data')
 })
+
+test('beta transport errors only allow a verified, strictly newer stable release', async (t) => {
+  const feed = require('../app/update-feed.cjs')
+  const stable = fs.readFileSync(path.resolve('../updates/stable.json'), 'utf8')
+  const version = feed.verifyEnvelope(stable, 'stable').version
+  let badSignature = false
+  const original = global.fetch
+  t.after(() => {
+    global.fetch = original
+  })
+  global.fetch = async (url) => {
+    if (url.hostname === 'github.com') throw new TypeError('offline')
+    if (url.pathname.endsWith('beta.json')) {
+      if (badSignature) return new Response(stable)
+      throw new TypeError('offline')
+    }
+    return new Response(stable)
+  }
+  const check = (v) => feed.lookup('beta', new AbortController().signal, v)
+  assert.equal((await check('1.0.0')).version, version)
+  await assert.rejects(check(version), /offline/)
+  badSignature = true
+  await assert.rejects(check('1.0.0'), /验证失败/)
+})

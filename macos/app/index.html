@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: pure-art: https:; object-src 'none'; base-uri 'none'; form-action 'none'"
+      content="default-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' pure-art:; img-src 'self' data: pure-art: https:; object-src 'none'; base-uri 'none'; form-action 'none'"
     />
     <meta name="referrer" content="no-referrer" />
     <title>PureTune Ultra</title>
@@ -13,6 +13,7 @@
     <link rel="stylesheet" href="parity.css" />
     <link rel="stylesheet" href="updates.css" />
     <link rel="stylesheet" href="library.css" />
+    <link rel="stylesheet" href="skin.css" />
     <script type="module" src="ui.js"></script>
   </head>
   <body>
@@ -35,6 +36,7 @@
       </aside>
       <main tabindex="-1"></main>
       <div id="player" class="glass"></div>
+      <button data-act="skins" class="shirt glass" title="外观与个性化" aria-label="外观与个性化"></button>
       <button data-act="settings" class="gear glass" title="设置 ⌘,"></button>
     </div>
     <section id="suggestions" class="glass" hidden></section>

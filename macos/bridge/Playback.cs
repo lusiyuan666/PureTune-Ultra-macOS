@@ -15,9 +15,16 @@ internal sealed partial class Core
     readonly AudioQuality[] preference = [AudioQuality.ExHigh, AudioQuality.ExHigh];
     readonly List<TrackItem> recent = [];
     void Record(TrackItem track) {
-        recent.RemoveAll(s => Key(s)==Key(track));
+        static bool Same(TrackItem left, TrackItem right) => left.Source == right.Source && left.Source switch {
+            MusicSource.QQ when left.ExternalId.Length>0 => left.ExternalId == right.ExternalId,
+            MusicSource.Local => left.LocalFilePath == right.LocalFilePath,
+            _ => left.Id == right.Id
+        };
+        if(recent.Count>0 && Same(recent[0],track)) return;
+        recent.RemoveAll(s => Same(s,track));
         recent.Insert(0, track);
         if(recent.Count>100) recent.RemoveRange(100,recent.Count-100);
+        Event("recentChanged", null);
     }
     readonly HashSet<string> hearts = [];
     readonly float[] fft = new float[128];
@@ -96,7 +103,13 @@ internal sealed partial class Core
         };
         player.RequestPlayTrack += t => _ = Play(t);
         player.RequestNextPrefetch += t => _ = Prefetch(t);
-        player.GaplessTrackAdvanced += t => { Record(t); Changed(); Save(); };
+        player.ListeningTick += ObserveListening;
+        player.ListeningInterrupted += _listening.Interrupt;
+        player.TrackFinished += OnTrackFinished;
+        player.GaplessTrackAdvanced += t => {
+            StartListening(t, preloaded is { } ready && ready.Key == Key(t) && ready.Version == revision ? ready.Target : null);
+            preloaded = null;
+            Record(t); Changed(); Save(); };
         player.OutputFallback += text => { Notice(text); Changed(); Save(); };
         player.PlaybackError += Notice;
         player.StreamReconnectRequested += (t, pos) => { net.InvalidateSongUrl(t.Id); _ = Play(t, pos.TotalSeconds); };
@@ -116,14 +129,14 @@ internal sealed partial class Core
         await Task.Delay(player.PauseFadeMs + 160);
         if (!player.IsPlaying) Changed();
     }
-    async Task<(string Url, bool File, string Label)> Resolve(TrackItem t, CancellationToken ct, bool match = true)
+    async Task<(string Url, bool File, string Label, ListenTarget? Listener)> Resolve(TrackItem t, CancellationToken ct, bool match = true)
     {
         if (t.IsLocal)
         {
             if (!File.Exists(t.LocalFilePath)) throw new UserError("找不到原文件，请检查磁盘或重新导入");
             string ext = Path.GetExtension(t.LocalFilePath).TrimStart('.').ToUpperInvariant();
             string file = ext == "NCM" ? await ncm.GetPlayableFileAsync(t.LocalFilePath, ct) : t.LocalFilePath;
-            return (file, true, ext);
+            return (file, true, ext, null);
         }
         return await ResolveOnline(t, ct, match);
     }
@@ -136,6 +149,7 @@ internal sealed partial class Core
             var next = await Resolve(t, loading.Token);
             if (requested != revision || CurrentKey(player.PeekNextTrack()) != Key(t)) return;
             qualities[Key(t)] = next.Label;
+            preloaded = (Key(t), next.Listener, requested);
             player.PreloadNextUrl(t, next.Url, next.File, () => requested == Volatile.Read(ref revision));
         }
         catch { /* a normal playback request will retry */ }
@@ -143,6 +157,8 @@ internal sealed partial class Core
     void Cancel()
     {
         ++revision;
+        preloaded = null;
+        _listening.Interrupt();
         loading.Cancel();
         loading.Dispose();
         loading = new();
@@ -178,6 +194,7 @@ internal sealed partial class Core
             ct.ThrowIfCancellationRequested();
             if (ok)
             {
+                StartListening(t, next.Listener);
                 if (!switching) Record(t);
                 qualities[Key(t)] = next.Label;
                 if (next.Label.Contains(" · 补全")) Notice("智能音源补全 · " + next.Label.Split(" · ")[0] + "播放");
@@ -194,7 +211,14 @@ internal sealed partial class Core
         switch (op)
         {
             case "state": return new { state = State(), queue = Songs(player.Queue), hearts };
-            case "recent": return Songs(recent);
+            case "recent": recentRequest?.Cancel(); return Songs(recent);
+            case "cancelRecent": recentRequest?.Cancel(); return true;
+            case "skinCodec": return SkinCodec(a.Text);
+            case "cloudRecent": return await CloudRecent(a.Source);
+            case "reporting":
+                if (a.Source is not (0 or 1)) return false;
+                if (!a.Flag) CancelListening((MusicSource)a.Source);
+                return reports[a.Source] = a.Flag;
             case "fade": player.PauseFadeMs=Math.Clamp((int)a.Value,0,1000); return true;
             case "smartSource":
                 if (smartSource != a.Flag) { smartSource = a.Flag; InvalidateSources(); }
@@ -208,6 +232,10 @@ internal sealed partial class Core
                     var replacement = a.Keys.Distinct().Select(SongFor).ToArray();
                     resume = 0;
                     if(a.Flag) player.Mode = PlayMode.Shuffle;
+                    originPlaylist.Clear();
+                    if (lists.TryGetValue(a.From, out var owner) && owner.Id > 0)
+                        foreach (var item in replacement.Where(x => x.Source == owner.Source))
+                            originPlaylist[Key(item)] = owner.Id;
                     player.SetQueueAndSelect(replacement, t);
                 }
                 else if (!player.SelectQueuedTrack(t)) return false;
@@ -263,11 +291,11 @@ internal sealed partial class Core
             case "move": return player.MoveQueuedTrack(player.Queue.First(t => Key(t) == a.Key), (int)a.Value);
             case "remove":
                 bool wasPlaying = player.IsPlaying || resolving;
-                if (current != null && a.Keys.Contains(Key(current))) { Cancel(); resume = 0; }
+                if (current != null && a.Keys.Contains(Key(current))) { SubmitListening(_listening.Finish()); Cancel(); resume = 0; }
                 player.RemoveQueuedTracks(player.Queue.Where(t => a.Keys.Contains(Key(t))).ToArray());
                 if (wasPlaying && current != player.CurrentTrack && player.CurrentTrack != null) return await Play(player.CurrentTrack);
                 break;
-            case "clear": Cancel(); resume = 0; player.ClearQueue(); break;
+            case "clear": SubmitListening(_listening.Finish()); originPlaylist.Clear(); Cancel(); resume = 0; player.ClearQueue(); break;
             default: throw new UserError("未知操作");
         }
         Changed();
@@ -278,6 +306,7 @@ internal sealed partial class Core
         Save();
         Cancel();
         chorusLookup?.Cancel();
+        FlushListeningOnExit();
         player.Dispose();
         ncm.Dispose();
         net.Dispose();

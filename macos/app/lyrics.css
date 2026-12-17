@@ -329,7 +329,7 @@
 }
 .line.active b span {
   background-clip: text;
-  background-image: linear-gradient(90deg, #ffffff77, #ffffff77);
+  background-image: linear-gradient(90deg, var(--lyric-faint), var(--lyric-faint));
   color: transparent;
 }
 #lines .line:not(.active) b span {

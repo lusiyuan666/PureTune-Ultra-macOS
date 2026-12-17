@@ -98,7 +98,7 @@ function manager({
         s.attempted = now()
         save()
       }
-      const r = await lookup(c, ctrl.signal)
+      const r = await lookup(c, ctrl.signal, current)
       ctrl.signal.throwIfAborted()
       const newer = feed.compare(r.version, current) > 0
       s.checked = now()

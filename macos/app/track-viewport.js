@@ -19,7 +19,10 @@ export class TrackViewport {
     host.setAttribute('role', 'list')
     host.style.height = items.length * height + 'px'
     host.replaceChildren()
-    this.resize = new ResizeObserver(this.onScroll)
+    this.resize = new ResizeObserver(() => {
+      this.low = this.high = undefined
+      this.onScroll()
+    })
     this.resize.observe(scroller)
     scroller.addEventListener('scroll', this.onScroll, { passive: true })
     this.paint()
@@ -37,6 +40,12 @@ export class TrackViewport {
     const top = this.offset()
     const h = this.height,
       view = this.scroller.clientHeight
+    const scale = window.devicePixelRatio || 1
+    if (this.scale !== scale) {
+      this.scale = scale
+      force = true
+      for (const [i, node] of this.nodes) node.style.top = Math.round(i * h * scale) / scale + 'px'
+    }
     if (!force && top >= this.low && top <= this.high) return
     const first = Math.max(0, Math.min(this.items.length - 1, Math.floor(top / h) - 10))
     const last = Math.min(this.items.length, Math.max(first + 1, Math.ceil((top + view) / h) + 10))
@@ -63,7 +72,7 @@ export class TrackViewport {
       template.innerHTML = html
       let j = from
       for (const node of template.content.children) {
-        node.style.top = j * h + 'px'
+        node.style.top = Math.round(j * h * scale) / scale + 'px'
         node.style.height = h + 'px'
         node.setAttribute('role', 'listitem')
         node.setAttribute('aria-posinset', j + 1)

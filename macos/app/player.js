@@ -7,6 +7,12 @@ import { LyricViewport, lineAt } from './lyric-viewport.js'
 import { paintCover } from './ambient.js'
 const defaults = {
   smartSource: true,
+  report0: false,
+  report1: false,
+  uiFont: 'auto',
+  lyricFont: 'auto',
+  imports: [],
+  savedSkins: [],
   palette: 'adaptive',
   motion: true,
   backdrop: 'cover',
@@ -120,20 +126,80 @@ const slider = (kind, title, max = 1) =>
   `<input type="range" class="${kind}" aria-label="${title}" min="0" max="${max}" step="0.001">`
 const block = () => {
   const s = ctx.state
-  return btn(
+  const state = s.exclusive ? (s.active ? '开' : s.playing ? '共享' : '待机') : '关'
+  const markup = btn(
     'exclusive',
+    'Headphones',
     '',
-    s.exclusive ? (s.active ? '独占 · 开' : s.playing ? '独占 · 共享' : '独占 · 待机') : '独占 · 关',
-    s.output,
-    'pill',
+    '独占 · ' + state + '　' + s.output,
+    'pill exclusive ' + (s.active ? 'owned' : ''),
+    17,
   )
+  return markup.replace('</button>', icon('LockKeyhole', 10) + '<span>独占 · ' + state + '</span></button>')
 }
-const quality = (t) =>
-  t?.source === 2
-    ? `<span class="pill">${esc(t.format)}</span>`
-    : btn('quality', '', ctx.state.quality || '音质', '切换音质', 'pill')
-const volume = () =>
-  btn('mute', ctx.state.volume ? 'Volume2' : 'VolumeX', '', '静音') + slider('volume', '音量')
+const quality = (t) => {
+  const n = t?.source ?? cfg.source
+  const i = ctx.state.preferences?.[n] ?? 2
+  const desired = n === 2 ? t.format : qualities[n][i]
+  const label =
+    n === 2 ? '原音' : ['标准', n ? 'HQ' : '较高', 'HQ', 'SQ', 'Hi-Res', n ? '全景' : '臻音', '母带'][i]
+  const actual = ctx.state.quality?.replace(/音质$/, '')
+  const different = actual && actual !== desired && !['QQ 音乐', '网易云音乐'].includes(actual)
+  const detail =
+    n === 2 ? '本地音乐 · ' + desired : '所选 ' + desired + '　实际 ' + (ctx.state.quality || '等待播放')
+  return n === 2
+    ? '<span class="quality pill" title="' +
+        esc(detail) +
+        '">' +
+        icon('AudioLines', 15) +
+        esc(label) +
+        '</span>'
+    : btn('quality', 'AudioLines', label, detail, 'quality pill' + (different ? ' different' : ''), 15)
+}
+const volume = (home = false) => {
+  const speaker = ctx.state.volume ? 'Volume2' : 'VolumeX'
+  const value = '<output class="level">' + Math.round(ctx.state.volume * 100) + '%</output>'
+  return home
+    ? btn('volumeCard', speaker, '', '调节音量，右键静音') +
+        '<div id="levelCard" class="glass">' +
+        value +
+        slider('volume', '音量') +
+        btn('mute', speaker, '', '静音', '', 15) +
+        '</div>'
+    : btn('mute', speaker, '', '静音') + slider('volume', '音量') + value
+}
+function volumeCard(visible) {
+  const player = $('#player')
+  player.classList.toggle('adjusting', visible)
+  player.querySelector('[data-act=volumeCard]')?.setAttribute('aria-expanded', String(visible))
+}
+document.addEventListener(
+  'pointerdown',
+  (e) => {
+    if (!e.target.closest('#player .volumeBox')) volumeCard(false)
+  },
+  true,
+)
+document.addEventListener(
+  'keydown',
+  (e) => {
+    if ($('#player').classList.contains('adjusting')) {
+      if (e.key === 'Tab') volumeCard(false)
+      if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+        e.preventDefault()
+        e.stopPropagation()
+        playerAction(e.key === 'ArrowUp' ? 'louder' : 'quieter')
+      }
+    }
+    if (e.key === 'Escape' && $('#player').classList.contains('adjusting')) {
+      volumeCard(false)
+      $('#player [data-act=volumeCard]')?.focus()
+      e.stopPropagation()
+    }
+  },
+  true,
+)
+window.addEventListener('blur', () => volumeCard(false))
 const mode = () =>
   btn(
     'mode',
@@ -183,6 +249,8 @@ export function setState(s) {
     s.mode,
     s.playing,
     s.quality,
+    s.preferences,
+    cfg.pulse,
     s.output,
     s.exclusive,
     s.active,
@@ -197,11 +265,12 @@ export function setState(s) {
     $('#player').innerHTML = `<div class="controls">${mode()}${controls(false)}</div>
      <button class="mini" data-act="lyrics" title="沉浸歌词">${art(t?.cover, 'tiny', t?.name, false)}</button>
      <div class="info"><span class="now">00:00</span><button data-act="lyrics"><b>${esc(t?.name || 'PureTune Ultra')}</b><small>${esc(t?.artists || '选择音乐开始播放')}</small></button><span class="end">00:00</span>${slider('progress', '播放进度')}</div>
-     <div class="volumeBox">${volume()}</div>${block()}${t ? btn('to:' + t.key, 'FolderPlus', '', '添加到歌单', 'optional', 16) + heart(t) : ''}${queueButton()}`
+     ${quality(t)}<div class="volumeBox">${volume(true)}</div>${block()}${t ? btn('addCurrent', 'Plus', '', '喜欢或添加到歌单') : ''}${queueButton()}`
+    volumeCard($('#player').classList.contains('adjusting'))
     $('#transport').innerHTML =
-      `${slider('progress', '播放进度')}<div class="detail"><span class="now"></span>${quality(t)}${block()}${btn('pulse', '', cfg.pulse ? '封面律动 · 开' : '封面律动 · 关', '封面律动', 'pill')}<span class="end"></span></div>
-   <div class="controls">${mode()}${queueButton()}<em></em>${controls(true)}<em></em>${t ? btn('to:' + t.key, 'FolderPlus', '', '添加到歌单') + heart(t) : ''}</div>
-   <div class="volumeBox">${volume()}${icon('Volume2', 16)}</div>`
+      `${slider('progress', '播放进度')}<div class="detail"><span class="now"></span>${quality(t)}${btn('pulse', 'AudioWaveform', '', cfg.pulse ? '关闭封面律动' : '开启封面律动', 'pill ' + (cfg.pulse ? 'on' : ''), 17)}<span class="end"></span></div>
+   <div class="controls">${mode()}${queueButton()}<em></em>${controls(true)}<em></em>${block()}${t ? heart(t) : ''}</div>
+   <div class="volumeBox">${volume()}</div>`
     const footer = ctx.drawer && !ctx.immersive && $('#drawer > header:last-child')
     if (footer) footer.innerHTML = block() + '<em></em>' + quality(t)
     document.body.classList.toggle('playing', s.playing)
@@ -258,6 +327,7 @@ function updateRanges() {
   }
   if (dragging !== 'volume' && controls.level !== ctx.state.volume) {
     controls.level = ctx.state.volume
+    for (const el of $$('.volumeBox .level')) el.textContent = Math.round(controls.level * 100) + '%'
     for (const r of controls.volume) range(r, controls.level)
   }
 }
@@ -290,7 +360,10 @@ document.addEventListener('input', (e) => {
   if (dragging === 'progress') {
     ranges().second = -1
     for (const el of ranges().now) el.textContent = time(r.value)
-  } else rpc('volume', { value: +r.value })
+  } else {
+    for (const el of $$('.volumeBox .level')) el.textContent = Math.round(r.value * 100) + '%'
+    rpc('volume', { value: +r.value })
+  }
 })
 document.addEventListener('change', (e) => {
   const r = e.target
@@ -606,6 +679,10 @@ export async function playerAction(op, key, el) {
     case 'louder':
     case 'quieter':
       return rpc('volume', { value: Math.min(1, Math.max(0, s.volume + (op === 'louder' ? 0.02 : -0.02))) })
+    case 'volumeCard':
+      volumeCard(!$('#player').classList.contains('adjusting'))
+      if ($('#player').classList.contains('adjusting')) $('#levelCard input').focus({ preventScroll: true })
+      return
     case 'mute':
       if (s.volume) mute = s.volume
       return rpc('volume', { value: s.volume ? 0 : mute })
@@ -722,6 +799,7 @@ export function updateBeat() {
 document.addEventListener('visibilitychange', updateBeat)
 export function captionOptions() {
   return {
+    font: cfg.lyricFont === 'follow' ? cfg.uiFont : cfg.lyricFont,
     style: cfg.captionStyle,
     size: cfg.captionSize,
     opacity: cfg.captionOpacity,

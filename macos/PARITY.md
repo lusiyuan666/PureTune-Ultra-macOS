@@ -1,4 +1,19 @@
-# PureTune Ultra Mac 修订 7 功能对照
+# PureTune Ultra Mac 修订 9 功能对照
+
+## 1.2.18 至 1.2.25
+
+此版本对照 [Windows 1.2.17 至 1.2.25](https://github.com/lusiyuan666/PureTune-Ultra/compare/411a368...b1f79f1) 的变更。Mac 保留修订 8 的歌单和专辑封面比例，继续使用 Core Audio、钥匙串与独立更新助手。
+
+| Windows | Mac 对应功能与取舍 | 验证入口 |
+| --- | --- | --- |
+| 1.2.18 | 界面、歌词、桌面歌词字体与跨屏重排，思源黑体及 TTF、OTF、TTC。恢复官方歌单顺序仅改本机。 | skin.cjs、cross.sh |
+| 1.2.19 | 网络错误时回退至同仓库的签名清单。仅在存在更高版本时容忍测试通道离线。应用包与用户数据目录分离，替换失败回退原包。 | update.test.cjs、updates.cjs、update-rollback.cjs |
+| 1.2.20 | 主页播放栏热区、右键歌手、音量卡片、歌词页横向音量和独占状态。主页背景、玻璃、壁纸与搭配库。 | skin.cjs、pages.cjs |
+| 1.2.21 至 1.2.23 | 独立歌词背景和高亮色，四种效果，上一行保色淡出与经典恢复。取色和高精度模糊在核心后台计算，固定抖动。 | lyrics.cjs、long.cjs、ListeningChecks.cs |
+| 1.2.24 | 本机及双平台最近播放、音质徽标与实际档位、加号菜单、列表像素对齐。 | skin.cjs、lists.cjs、ListeningChecks.cs |
+| 1.2.25 | 复用 Windows 的实际播放时钟和两平台上报协议。QQ 最近播放写入与收听时长分别校验。Mac 新增开关默认关闭，须由用户选择同步的平台。 | cross.sh 的隔离请求与回执测试 |
+
+## 前次版本基线
 
 从 [Windows 1.2.15 到 1.2.17 的提交](https://github.com/lusiyuan666/PureTune-Ultra/compare/d84d16a...411a368) 逐项核对。功能代码基于 [906a459](https://github.com/lusiyuan666/PureTune-Ultra/tree/906a45915f3f459072b884ce211e7ce2086cfbf0)，411a368 更新了 Windows 稳定清单。Mac 保留独立的签名清单、安装包和升级助手。
 

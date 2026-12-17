@@ -9,6 +9,7 @@ internal sealed partial class Core
     void InvalidateSources()
     {
         sourceVersion++;
+        preloaded = null;
         player.InvalidatePreload();
         warnedQQ = false;
         sharedLyrics = null;
@@ -32,12 +33,13 @@ internal sealed partial class Core
         var (address, level, _) = await net.GetSongUrlAsync(t.Id, quality, ct);
         return (address, AudioQualityExtensions.FromApiLevel(level)?.ToBadgeText() ?? "网易云音乐", null);
     }
-    async Task<(string Url, bool File, string Label)> ResolveOnline(TrackItem t, CancellationToken ct, bool match)
+    async Task<(string Url, bool File, string Label, ListenTarget? Listener)> ResolveOnline(TrackItem t, CancellationToken ct, bool match)
     {
         int stamp = sourceVersion;
+        var listener = Capture(t);
         var (url, label, error) = await Provider(t, ct);
         ct.ThrowIfCancellationRequested();
-        if (!string.IsNullOrEmpty(url) && stamp == sourceVersion) return (url, false, label);
+        if (!string.IsNullOrEmpty(url) && stamp == sourceVersion) return (url, false, label, listener);
         if (smartSource && match && stamp == sourceVersion && t.DurationMs > 0 && !string.IsNullOrWhiteSpace(t.Name))
         {
             try
@@ -49,10 +51,11 @@ internal sealed partial class Core
                 {
                     ct.ThrowIfCancellationRequested();
                     if (!smartSource || stamp != sourceVersion) break;
+                    var alternate = Capture(alt);
                     var candidate = await Provider(alt, ct);
                     if (smartSource && stamp == sourceVersion && !string.IsNullOrWhiteSpace(candidate.Url))
                         return (candidate.Url, false, (alt.Source == MusicSource.QQ ? "QQ 音乐" : "网易云音乐") +
-                            " · 补全 · " + candidate.Label);
+                            " · 补全 · " + candidate.Label, alternate);
                 }
             }
             catch (Exception) when (!ct.IsCancellationRequested) { /* Retain the original failure. */ }

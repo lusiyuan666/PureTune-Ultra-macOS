@@ -40,7 +40,26 @@ async function decode(track, rpc, signal) {
   const crop = image.crop({ x: (width - w) >> 1, y: (height - h) >> 1, width: w, height: h })
   const pixels = (img, width, height) =>
     img.resize({ width, height, quality: 'best' }).toBitmap().toString('base64')
+  // Sample ungraded original pixels, skipping transparent mattes. Electron returns premultiplied BGRA.
+  const original = image.toBitmap()
+  const samples = Buffer.alloc(112 * 112 * 4)
+  for (let y = 0; y < 112; y++) {
+    const row = Math.floor(((y + 0.5) * height) / 112) * width
+    for (let x = 0; x < 112; x++) {
+      const offset = (row + Math.floor(((x + 0.5) * width) / 112)) * 4
+      const dest = (y * 112 + x) * 4,
+        a = original[offset + 3]
+      if (a < 128) continue
+      for (let i = 0; i < 3; i++)
+        samples[dest + i] = Math.min(255, Math.round((original[offset + i] * 255) / a))
+      samples[dest + 3] = a
+    }
+  }
+  const side = Math.min(width, height)
+  const square = image.crop({ x: (width - side) >> 1, y: (height - side) >> 1, width: side, height: side })
   return {
+    samples: samples.toString('base64'),
+    square: pixels(square, 256, 256),
     from: pixels(image, 24, 24),
     text: pixels(crop, 240, 135),
     thumb: image.resize({ width: 180, height: 180, quality: 'best' }).toJPEG(86).toString('base64'),
@@ -68,7 +87,12 @@ async function artwork(track, options, rpc) {
     return null
   }
   if (!input || active !== request) return null
+  const picture = ['Artwork', 'CinematicCover'].includes(options.effect)
   const result = await rpc('ambient', {
+    key: input.samples,
+    keys: picture ? [input.square] : [],
+    source: options.effect === 'Artwork' ? 1 : 0,
+    value: options.lyricLight ? 1 : 0,
     from: input.from,
     text: input.text,
     flag: !!options.light,
@@ -79,6 +103,20 @@ async function artwork(track, options, rpc) {
     .createFromBitmap(Buffer.from(result.surface, 'base64'), { width: 480, height: 270 })
     .toJPEG(93)
     .toString('base64')
-  return { palette: result.palette, surface: 'data:image/jpeg;base64,' + surface, thumb: input.thumb }
+  const scene = result.image
+    ? 'data:image/png;base64,' +
+      nativeImage
+        .createFromBitmap(Buffer.from(result.image, 'base64'), { width: 576, height: 576 })
+        .toPNG()
+        .toString('base64')
+    : null
+  return {
+    dominant: result.dominant,
+    ink: result.ink,
+    scene,
+    palette: result.palette,
+    surface: 'data:image/jpeg;base64,' + surface,
+    thumb: input.thumb,
+  }
 }
 module.exports = { artwork, releaseArtwork }

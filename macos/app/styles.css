@@ -258,12 +258,6 @@ header strong {
   width: 36px;
   border-radius: 50%;
 }
-.listHead {
-  width: 95px;
-  height: 95px;
-  border-radius: 18px;
-  margin: 18px 8px 0 0;
-}
 #drag {
   position: fixed;
   inset: 0 0 auto;

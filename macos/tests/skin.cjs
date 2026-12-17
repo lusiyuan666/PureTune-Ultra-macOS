@@ -1,0 +1,171 @@
+// Exercises only anonymous reads and local generated media.
+const { _electron } = require('playwright')
+const assert = require('node:assert/strict')
+const fs = require('node:fs'),
+  os = require('node:os'),
+  path = require('node:path')
+const tmp = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'pt-pages-'))
+const folder = require('./support.cjs').fixture(tmp)
+async function run() {
+  const exe = process.env.PURETUNE_EXE
+  const app = await _electron.launch({
+    executablePath:
+      exe ||
+      process.env.ELECTRON ||
+      path.resolve('.build/vendor/electron/Electron.app/Contents/MacOS/Electron'),
+    args: [...(exe ? [] : [path.resolve('.')]), '--user-data-dir=' + path.join(tmp, 'client')],
+    timeout: 28000,
+  })
+  try {
+    const w = await app.firstWindow()
+    const errors = []
+    w.on('pageerror', (e) => errors.push(e.message))
+    w.setDefaultTimeout(12000)
+    const rpc = (op, args) => w.evaluate(([op, args]) => window.pure.invoke(op, args), [op, args])
+    const wait = (ms) => w.waitForTimeout(ms)
+    const click = (a) => w.locator(`[data-act="${a}"]:not([inert] *):visible`).first().click()
+    const expect = (selector) => w.locator(selector).first().waitFor()
+    const shot = async (n) => {
+      fs.mkdirSync('.build/screens', { recursive: true })
+      await w.mouse.move(10, 100)
+      await wait(520)
+      await w.screenshot({ path: '.build/screens/' + n + '.png', scale: 'css' })
+    }
+    await expect('nav button')
+    await rpc('volume', { value: 0 })
+    const skin = (k) => w.locator('[data-skin="' + k + '"]').click()
+    const field = (k) => w.locator('[data-field="' + k + '"]')
+    const choose = async (file) =>
+      app.evaluate(({ dialog }, name) => {
+        dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [name] })
+        dialog.showSaveDialog = async () => ({ canceled: false, filePath: name })
+      }, file)
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(900, 590))
+    await click('nav:local')
+    await choose(folder)
+    await click('folder')
+    await expect('#rows .song')
+    await click('all')
+    await w.waitForFunction(
+      () => document.querySelector('#backdrop').dataset.track && document.querySelector('#ambient .surface'),
+    )
+    await click('toggle')
+    await click('volumeCard')
+    await expect('#levelCard input')
+    await shot('v25-controls')
+    await w.keyboard.press('Escape')
+    await click('addCurrent')
+    await expect('#popup [data-act^="heart:"]')
+    await w.locator('#player .info small').click({ button: 'right' })
+    await expect('#popup [data-act^="artist:"]')
+    await w.locator('#player .now').click()
+    await expect('.immersive .line.active')
+    await click('lyrics')
+    await click('skins')
+    await expect('#skin')
+    await shot('v25-home')
+    await field('Mode').selectOption('Dark')
+    await field('Background').selectOption('Image')
+    await choose(path.resolve('app/generated/brand.png'))
+    await skin('wall')
+    await w.waitForFunction(() => document.documentElement.classList.contains('has-wall'))
+    await skin('tab:4')
+    await field('Tint').selectOption('Cover')
+    await field('Glass').selectOption('High')
+    await skin('tab:1')
+    for (const effect of ['Artwork', 'DominantBlur', 'Solid', 'CinematicCover']) {
+      await field('LyricsBackdrop').selectOption(effect)
+      await w.waitForFunction((e) => document.documentElement.dataset.lyrics === e, effect)
+    }
+    await field('LyricsMode').selectOption('Light')
+    await skin('choose:LyricsHighlight:Cover')
+    await shot('v25-lyric')
+    await skin('compare')
+    assert.equal(await w.locator('html').getAttribute('data-lyric-mode'), 'Dark')
+    await skin('compare')
+    await skin('classic')
+    assert.equal(await w.locator('#inkCode').innerText(), '#FFFFFF')
+    await skin('undo')
+    assert.equal(await w.locator('html').getAttribute('data-lyric-mode'), 'Light')
+    await skin('choose:LyricsHighlight:Black')
+    await skin('tab:2')
+    await w.waitForFunction(() => document.querySelector('[data-field=uiFont]').options.length > 30)
+    await field('uiFont').selectOption('source')
+    await field('lyricFont').selectOption('follow')
+    if (fs.existsSync('/System/Library/Fonts/Menlo.ttc')) {
+      await choose('/System/Library/Fonts/Menlo.ttc')
+      await skin('importFont')
+      await w.waitForFunction(() =>
+        document.querySelector('[data-field=lyricFont]').value.includes('.ttc?face='),
+      )
+      await field('lyricFont').selectOption({ index: 4 })
+    }
+    await choose(path.resolve('app/fonts/SourceHanSansCN-Regular.otf'))
+    await skin('importFont')
+    await w.waitForFunction(() =>
+      document.querySelector('[data-field=lyricFont]').value.includes('.otf?face='),
+    )
+    await shot('v25-fonts')
+    await skin('tab:3')
+    await w.locator('#skinName').fill('海面')
+    await skin('save')
+    await expect('[data-skin="load:0"]')
+    await choose(path.join(tmp, 'theme.json'))
+    await skin('export')
+    await expect('#skin footer [role=status]:text("已导出")')
+    const documentText = fs.readFileSync(path.join(tmp, 'theme.json'), 'utf8')
+    const { Theme } = JSON.parse(documentText)
+    assert.equal(Theme.Profile.LyricsHighlight, 'Black')
+    assert(!/face=|wallpaper|\.png|user|\.otf|pure-art/i.test(documentText))
+    await assert.rejects(rpc('skinCodec', { text: documentText.replace('"Name":', '"Path":"bad", "Name":') }))
+    await skin('open')
+    await expect('#skin footer [role=status]:text("本机壁纸")')
+    await choose(path.resolve('app/generated/brand.png'))
+    await skin('wall')
+    await w.waitForFunction(() => document.documentElement.classList.contains('has-wall'))
+    await skin('apply')
+    await w.waitForFunction(() => !document.querySelector('#skin'))
+    await click('skins')
+    await field('Mode').selectOption('Light')
+    await skin('cancel')
+    await w.waitForFunction(
+      () => !document.querySelector('#skin') && document.documentElement.dataset.theme === 'dark',
+    )
+    await click('nav:recent')
+    for (const tab of [2, 1]) {
+      await click('recentTab:' + tab)
+      await expect('[data-act="recentLogin:' + (tab - 1) + '"]')
+    }
+    await click('recentTab:0')
+    await expect('.row.current')
+    await click('settings')
+    for (const k of ['report0', 'report1']) {
+      const check = w.locator('[data-opt=' + k + ']')
+      assert(!(await check.isChecked()))
+      await check.check()
+      await w.waitForFunction((k) => JSON.parse(localStorage.preferences)[k], k)
+      await check.uncheck()
+      await w.waitForFunction((k) => !JSON.parse(localStorage.preferences)[k], k)
+    }
+    await click('lyrics')
+    await shot('v25-light')
+    await click('desktop')
+    await wait(720)
+    const overlay = app.windows().find((x) => x !== w)
+    assert(overlay)
+    await overlay.waitForFunction(() => document.body.style.fontFamily.includes('PTCaption'))
+    await click('desktop')
+    console.log(
+      'PASS skin, undo, comparison, fonts, wallpaper, file compatibility, controls, recent sources, independent reporting and overlay',
+    )
+    assert.deepEqual(errors, [])
+  } finally {
+    await app.close()
+  }
+}
+run()
+  .catch((e) => {
+    console.error(e)
+    process.exitCode = 1
+  })
+  .finally(() => fs.rmSync(tmp, { recursive: true, force: true }))

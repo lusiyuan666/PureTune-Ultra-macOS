@@ -31,7 +31,7 @@ async function run() {
     const file = path.join(appPath, 'Contents/Resources/app/package.json')
     const pkg = JSON.parse(fs.readFileSync(file))
     if (process.env.UPDATE_ORIGINAL === '1') {
-      assert(['1.2.13', '1.2.15'].includes(pkg.version))
+      assert(['1.2.13', '1.2.15', '1.2.17', '1.2.18'].includes(pkg.version))
       exec('/usr/bin/codesign', ['--verify', '--deep', '--strict', appPath])
       console.log('PASS original signed application', pkg.version)
     } else {

@@ -1,7 +1,7 @@
 {
   "name": "puretune-ultra-mac",
   "productName": "PureTune Ultra",
-  "version": "1.2.17",
+  "version": "1.2.25",
   "private": true,
   "main": "app/main.cjs",
   "scripts": {
@@ -12,6 +12,7 @@
     "verify:updates": "node tests/updates.cjs",
     "verify": "node tests/smoke.cjs",
     "preview": "node tests/preview.cjs",
+    "verify:headers": "node tests/headers.cjs",
     "verify:lists": "node tests/lists.cjs",
     "verify:pages": "node tests/pages.cjs",
     "verify:immersive": "node tests/immersive.cjs",

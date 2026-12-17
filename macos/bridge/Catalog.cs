@@ -45,7 +45,7 @@ internal sealed partial class Core
     {
         string key = $"album/{(int)p.Source}/{p.Id}/{p.ExternalId}";
         albums[key] = p;
-        return new { key, p.Name, p.ArtistName, cover = p.CoverUrl, p.YearText, album = true };
+        return new { key, p.Name, p.ArtistName, p.Source, cover = p.CoverUrl, p.YearText, album = true };
     }).ToArray();
     Task<List<TrackItem>> ReadList(PlaylistItem p, bool check = false, long song = 0) =>
         p.Source == MusicSource.QQ ? qq.GetPlaylistSongsAsync(p.ExternalId, p.ExternalKind, requireComplete: check, verifySongId: song)
@@ -66,7 +66,11 @@ internal sealed partial class Core
                     var palette = ColorExtractor.Extract(Convert.FromBase64String(a.From));
                     var pixels = Convert.FromBase64String(a.Text);
                     var surface = LiquidGlassService.GenerateSurface(pixels, palette, a.Flag, a.To);
-                    return new { palette, surface };
+                    Color? ink = null;
+                    var dominant = AlbumBackdrops.SampleArtwork(Convert.FromBase64String(a.Key), out ink);
+                    var image = a.Keys.Length == 1 ? AlbumBackdrops.Create(Convert.FromBase64String(a.Keys[0]),
+                        a.Source == 0, a.Value == 1) : null;
+                    return new { palette, surface, image, dominant, ink };
                 });
             case "import":
                 var added = await library.ImportAsync(a.Keys, true);

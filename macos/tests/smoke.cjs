@@ -111,18 +111,24 @@ async function run() {
     await wait(600)
     assert.equal(app.windows().length, 2)
     await click('desktop')
+    // Native transitions can outlast a fixed animation delay, especially during
+    // desktop lyric panel teardown. Always inspect the actual main window.
+    const native = await app.browserWindow(w)
+    async function fullscreen(expected) {
+      for (let poll = 0; poll < 60; poll++) {
+        if ((await native.evaluate((win) => win.isFullScreen())) === expected) return
+        await wait(140)
+      }
+      assert.fail('native full screen did not reach ' + expected)
+    }
     await click('full')
-    await wait(1250)
-    assert(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isFullScreen()))
+    await fullscreen(true)
     await w.keyboard.press('Escape')
-    await wait(1300)
-    assert(!(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isFullScreen())))
+    await fullscreen(false)
     await click('full')
-    await wait(1250)
-    assert(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isFullScreen()))
+    await fullscreen(true)
     await click('lyrics')
-    await wait(1700)
-    assert(!(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isFullScreen())))
+    await fullscreen(false)
     await w.waitForFunction(() => {
       const p = getComputedStyle(document.querySelector('#immersive'))
       return p.opacity === '0' && p.visibility === 'hidden' && !document.querySelector('#shell').inert

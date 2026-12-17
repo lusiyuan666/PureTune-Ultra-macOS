@@ -60,6 +60,105 @@
 .list-details .chosen {
   color: var(--accent);
 }
+/* Keep the artwork and controls on one baseline as either window dimension changes. */
+.record {
+  --art-size: clamp(140px, min(14.45vw, 22.5vh), 188px);
+  display: grid;
+  grid-template-columns: var(--art-size) minmax(0, 1fr);
+  gap: clamp(16px, 1.95vw, 26px);
+  margin: 4px 0 clamp(16px, 2.6vh, 26px);
+  align-items: center;
+}
+.record .listHead {
+  width: var(--art-size);
+  height: var(--art-size);
+  border-radius: 9.5%;
+  box-shadow:
+    0 6px 18px #0a15231c,
+    0 1px 2px #0a15231f;
+}
+.listHead > svg {
+  width: 36%;
+  height: 36%;
+}
+.record-copy {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: var(--art-size);
+  justify-content: space-between;
+  gap: 7px;
+}
+.record .list-details,
+.record .actions {
+  margin: 0;
+  min-width: 0;
+}
+.record .list-details {
+  height: 29px;
+  gap: 6px;
+}
+.record .list-details small {
+  font-weight: 500;
+}
+.record-heading {
+  margin-top: -4px;
+}
+.record h1,
+.record-byline strong,
+.record-byline span,
+.record .list-details small {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.record h1 {
+  font-weight: 730;
+  font-size: clamp(25px, 2.53vw, 32px);
+  line-height: 1.22;
+  letter-spacing: -0.4px;
+  padding-bottom: 1px;
+}
+.record-byline {
+  display: flex;
+  align-items: center;
+  font-size: 13px;
+  color: var(--soft);
+  margin-top: 7px;
+}
+.record-byline strong {
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 550;
+}
+.record-byline span {
+  flex-shrink: 0;
+  max-width: 35%;
+}
+.record-byline > * + *::before {
+  content: '·';
+  margin: 0 8px;
+}
+.record button {
+  flex: none;
+  white-space: nowrap;
+}
+.record .actions #filter {
+  min-width: 94px;
+  max-width: 160px;
+  flex: 0 1 160px;
+}
+@media (max-width: 990px) {
+  .record .actions #filter {
+    max-width: 135px;
+  }
+  .record-heading {
+    margin-top: -2px;
+  }
+  .record-byline {
+    margin-top: 4px;
+  }
+}
 .cross-settings .list-setting {
   display: flex;
   align-items: center;

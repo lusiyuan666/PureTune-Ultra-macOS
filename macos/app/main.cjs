@@ -31,6 +31,7 @@ const home = app.getPath('userData')
 const dir = path.join(home, 'Library')
 fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
 const resources = app.isPackaged ? process.resourcesPath : path.resolve(__dirname, '../.build')
+const skinFiles = require('./skin-files.cjs').storage(dir)
 const media = require(path.join(resources, 'NowPlaying.node'))
 const keyFile = path.join(dir, 'session.key')
 protocol.registerSchemesAsPrivileged([
@@ -418,7 +419,7 @@ async function checkAccount(source) {
   send('notice', text)
 }
 const allowed = new Set(
-  'lyricQuery restoreLists outputDevices setOutput searchArtists smartSource destinations openList otherLikes syncOrder suggest recent stats bio collect albumSaved fade chorus state local forget lyrics profile qr poll logout mine discover charts new daily radio cloud collection rank search list artist follow album likes heart create edit reorder select toggle previous next seek volume mode exclusive spectrum quality append soon move remove clear'.split(
+  'lyricQuery restoreLists outputDevices setOutput searchArtists smartSource destinations openList otherLikes syncOrder suggest recent cloudRecent cancelRecent reporting skinCodec stats bio collect albumSaved fade chorus state local forget lyrics profile qr poll logout mine discover charts new daily radio cloud collection rank search list artist follow album likes heart create edit reorder select toggle previous next seek volume mode exclusive spectrum quality append soon move remove clear'.split(
     ' ',
   ),
 )
@@ -429,6 +430,8 @@ ipcMain.handle('drop', (e, keys) => {
 })
 ipcMain.handle('invoke', async (e, op, a) => {
   if (e.sender !== main.webContents || e.senderFrame !== main.webContents.mainFrame) throw Error('未知窗口')
+  if (op === 'fontFamilies') return media.fontFamilies()
+  if (op === 'skinFile') return skinFiles.choose(main, rpc, a)
   if (op === 'update') {
     if (a.action === 'releases') return shell.openExternal(require('./update-feed.cjs').releases)
     return updates.act(a.action, a.value)
@@ -478,6 +481,7 @@ ipcMain.handle('invoke', async (e, op, a) => {
   if (op === 'captionOptions') {
     const old = captionConfig.style
     captionConfig = {
+      font: typeof a.font === 'string' && a.font.length < 256 ? a.font : '',
       style: a.style === 'classic' ? 'classic' : 'immersive',
       size: Math.max(16, Math.min(42, Number(a.size) || 24)),
       opacity: Math.max(25, Math.min(100, Number(a.opacity) || 92)),
@@ -546,7 +550,13 @@ ipcMain.handle('invoke', async (e, op, a) => {
     if (!result || latest?.track?.key !== t.key || latest.track.cover !== t.cover) return null
     thumb = result.thumb
     nowPlaying(latest, true)
-    return { palette: result.palette, surface: result.surface }
+    return {
+      palette: result.palette,
+      surface: result.surface,
+      scene: result.scene,
+      ink: result.ink,
+      dominant: result.dominant,
+    }
   }
   if (op === 'fullscreen') {
     main.setFullScreen(a.flag ?? !main.isFullScreen())
@@ -650,7 +660,9 @@ app.whenReady().then(async () => {
   session.defaultSession.setPermissionRequestHandler((wc, perm, cb) => cb(false))
   session.defaultSession.setPermissionCheckHandler(() => false)
   protocol.handle('pure-art', async (request) => {
-    const key = new URL(request.url).pathname.slice(1)
+    const url = new URL(request.url)
+    if (url.hostname === 'custom') return skinFiles.asset(url)
+    const key = url.pathname.slice(1)
     if (!/^2-\d+$/.test(key)) return new Response(null, { status: 404 })
     const bytes = await rpc('art', { key }).catch(() => null)
     if (!bytes) return new Response(null, { status: 204 })

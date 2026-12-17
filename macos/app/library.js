@@ -82,34 +82,76 @@ export function searchPage(page) {
   }
   return page.responses.get(n)
 }
-export function playlistHeader(page, songs) {
-  const imported = songs.filter((t) => t.source !== page.list.source).length
-  if (!imported) page.importedOnly = false
+function recordSource(kind, source, action = '', localOrder = false) {
+  const local = source === 2
+  const label = local ? '本地音乐' : names[source]
   return (
     '<header class="list-details">' +
-    logo(page.list.source) +
+    (local ? icon('FileMusic', 16) : logo(source)) +
     '<small>' +
-    names[page.list.source] +
-    (page.localOrder ? ' · 排序仅本机' : '') +
+    kind +
+    ' · ' +
+    label +
+    (localOrder ? ' · 排序仅本机' : '') +
     '</small><em></em>' +
-    (imported
-      ? btn(
-          'importFilter',
-          'ListFilter',
-          page.importedOnly ? '显示全部' : '仅看跨平台 · ' + imported,
-          '筛选跨平台歌曲',
-          page.importedOnly ? 'chosen glass' : 'glass',
-          15,
-        )
-      : '') +
+    action +
     '</header>'
   )
 }
+export function playlistHeader(page, songs) {
+  const imported = songs.filter((t) => t.source !== page.list.source).length
+  if (!imported) page.importedOnly = false
+  const action = imported
+    ? btn(
+        'importFilter',
+        'ListFilter',
+        page.importedOnly ? '显示全部' : '仅看跨平台 · ' + imported,
+        '筛选跨平台歌曲',
+        page.importedOnly ? 'chosen glass' : 'glass',
+        15,
+      )
+    : ''
+  return recordSource('歌单', page.list.source, action, page.localOrder)
+}
+
+export function recordHeader(page, songs, actions, extra) {
+  const { title, localAlbum } = page
+  const list = localAlbum ?? page.list
+  const album = page.id === 'album' || !!localAlbum
+  const source = localAlbum ? 2 : (list.source ?? cfg.source)
+  const meta = list.bound ? playlistHeader(page, songs) : recordSource(album ? '专辑' : '歌单', source, extra)
+  const author = album ? list.artistName : list.creatorName
+  const detail = album ? list.yearText : list.playCountText
+  const byline =
+    (author ? '<strong title="' + esc(author) + '">' + esc(author) + '</strong>' : '') +
+    '<span>' +
+    songs.length +
+    ' 首</span>' +
+    (detail ? '<span>' + esc(detail) + '</span>' : '')
+  const cover = list.cover || (album ? songs[0]?.cover : '')
+  return (
+    '<section class="record" aria-labelledby="record-title">' +
+    art(cover, 'listHead', title, false) +
+    '<div class="record-copy">' +
+    meta +
+    '<div class="record-heading"><h1 id="record-title" title="' +
+    esc(title) +
+    '">' +
+    esc(title) +
+    '</h1>' +
+    '<div class="record-byline">' +
+    byline +
+    '</div></div>' +
+    actions +
+    '</div></section>'
+  )
+}
+
 export function orderSettings(p) {
   const active = p?.list?.bound && !p.blocked && !p.local
   const hint = active
-    ? '恢复「' + esc(p.title) + '」的平台顺序，保留跨平台歌曲。'
-    : '先打开自建歌单或「我喜欢的音乐」，再到此处同步。'
+    ? '恢复「' + esc(p.title) + '」的官方顺序，只改本机排列，保留跨平台歌曲。'
+    : '先打开自建歌单或「我喜欢的音乐」，再到此处恢复。'
   return (
     '<div class="list-setting"><div><strong>歌单排序</strong><small>' +
     hint +
@@ -118,7 +160,7 @@ export function orderSettings(p) {
     (active ? '' : 'disabled') +
     '>' +
     icon('RefreshCw', 15) +
-    '同步平台顺序</button></div>' +
+    '恢复官方歌单顺序</button></div>' +
     '<div class="list-setting"><div><strong>本机歌单备份与恢复</strong><small>保存跨平台歌曲和本机排序，不含音频、路径或登录凭据。</small></div>' +
     btn('exportLists', 'ArrowDownToLine', '导出备份') +
     btn('previewLists', 'FolderOpen', '导入恢复') +

@@ -22,6 +22,8 @@ internal sealed partial class Core
     }
     void ResetAccount(MusicSource source)
     {
+        CancelListening(source);
+        recentRequest?.Cancel();
         Interlocked.Increment(ref backupEpoch);
         fetching.Remove(source);
         likesLoaded.RemoveWhere(x => x.Item1 == source);

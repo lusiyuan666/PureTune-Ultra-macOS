@@ -75,11 +75,24 @@ static napi_value update(napi_env env, napi_callback_info info) {
     }
     return NULL;
 }
+static napi_value fontFamilies(napi_env env, napi_callback_info info) {
+    napi_value names, name;
+    napi_create_array(env,&names);
+    uint32_t i=0;
+    for (NSString *family in NSFontManager.sharedFontManager.availableFontFamilies) {
+        if ([family hasPrefix:@"."]) continue;
+        napi_create_string_utf8(env,family.UTF8String,NAPI_AUTO_LENGTH,&name);
+        napi_set_element(env,names,i++,name);
+    }
+    return names;
+}
 NAPI_MODULE_INIT() {
     napi_value fn;
     napi_create_function(env,NULL,0,listenMedia,NULL,&fn);
     napi_set_named_property(env,exports,"listen",fn);
     napi_create_function(env,NULL,0,update,NULL,&fn);
     napi_set_named_property(env,exports,"update",fn);
+    napi_create_function(env,NULL,0,fontFamilies,NULL,&fn);
+    napi_set_named_property(env,exports,"fontFamilies",fn);
     return exports;
 }
