@@ -59,3 +59,48 @@ export class WordClock {
     this.moving = playing && !stalled
   }
 }
+
+// Normalised damped step response. CSS linear() samples run on the
+// compositor. Preserve incoming velocity when another cue interrupts.
+export function spring(velocity = 0) {
+  const speed = clamp(velocity, -1.5, 4)
+  const response = (t) =>
+    1 - Math.exp(-6.6 * t) * (Math.cos(5.2 * t) + ((6.6 - speed) / 5.2) * Math.sin(5.2 * t))
+  const end = response(1)
+  return Array.from({ length: 33 }, (_, n) => Number((response(n / 32) / end).toFixed(5)))
+}
+export function heldNote(elapsed, duration) {
+  const base = syllable(elapsed, duration)
+  const long = smooth(clamp((duration - 230) / 900, 0, 1))
+  const onset = smooth(clamp(elapsed / Math.min(450, duration), 0, 1))
+  const release = smooth(clamp((elapsed - duration) / (420 + long * 300), 0, 1))
+  const weight = onset * (1 - release)
+  return {
+    ...base,
+    y: weight * (0.68 + 0.6 * long),
+    scale: 1 + weight * (0.009 + 0.018 * long),
+    glow: Math.round(weight * (3 + long * 11) * 2) / 2,
+    done: base.done && release === 1,
+  }
+}
+export function voice(text) {
+  const tag = text
+    .match(/^\s*(?:【|\[|（|\()?\s*(男声?|女声?|合唱?|伴唱|和声|主唱|A|B|BGV)\s*(?:】|\]|）|\)|[:：])/iu)?.[1]
+    ?.toUpperCase()
+  if (!tag) return ''
+  if (['女', '女声', 'B'].includes(tag)) return 'right'
+  if (['伴唱', '和声', 'BGV'].includes(tag)) return 'backing'
+  if (tag.startsWith('合')) return 'both'
+  return 'left'
+}
+export function restWindow(line, next) {
+  if (!next) return null
+  let start = 0
+  if (line) {
+    // Unknown line duration can indicate a sustained note. Never replace
+    // an untimed line with an inferred interlude.
+    if (!line.words.length) return null
+    start = line.words.reduce((t, w) => Math.max(t, w.startMs + w.durationMs), line.ms) + 450
+  }
+  return next.ms - start >= 4000 ? { start, end: next.ms } : null
+}

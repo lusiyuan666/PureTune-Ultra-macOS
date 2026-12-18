@@ -9,7 +9,7 @@ namespace CloudLitePlayer.Services;
 /// Float32 stereo streaming on a decoding mixer. Keep equal-rate tracks on
 /// one endpoint, and reconfigure on a worker for native exclusive playback.
 /// </summary>
-public sealed class BassGaplessEngine : IDisposable
+public sealed partial class BassGaplessEngine : IDisposable
 {
     internal const int DefaultRate = 48000;
     public const int OutputChannels = 2;
@@ -48,6 +48,34 @@ public sealed class BassGaplessEngine : IDisposable
 
 
     internal string OutputDeviceId => _output.SelectedId;
+    internal int PlaybackRoute => _output.Device;
+#if PURETUNE_MAC
+    internal Dictionary<string,BassOutput.Tone> Profiles => _output.Profiles;
+    internal BassOutput.Tone CurrentTone => _output.CurrentTone;
+    internal void SetTone(BassOutput.Tone settings) { lock(_outputGate) _output.SetTone(settings); }
+    internal bool MatchRate {get=>_output.MatchRate;set=>_output.MatchRate=value;}
+    internal object InspectOutput()
+    {
+        int rate = _output.SampleRate, id = _output.Device, source = _sourceRate;
+        int bits=0,channels=0;
+        string format="";
+        lock(_lock)
+        {
+            if (_currentHandle!=0)
+            {
+                var info = Bass.ChannelGetInfo(_currentHandle);
+                bits = (int)info.OriginalResolution & 0xffff;
+                channels=info.Channels;
+                format=info.ChannelType.ToString();
+            }
+        }
+        var endpoint=BassOutput.ListDevices().FirstOrDefault(e=>e.Device==id);
+        return new { source, rate, bits, channels, format, exclusive=_output.IsExclusive,
+            device=endpoint?.Name??"设备不可用", transport=BassOutput.Transport(id),
+            canMatch=OutputDeviceId.Length>0 && BassOutput.PTTransport(id) is 1 or 2 or 3,
+            fade=FadeMeters(),tone=CurrentTone, matched=_output.ChangedRate, matchRate=MatchRate, volume=_volume, muted=_isMuted };
+    }
+#endif
 
     internal void RestoreOutputPreference(bool exclusive, string? id = null)
     {
@@ -129,14 +157,14 @@ public sealed class BassGaplessEngine : IDisposable
                 return true;
             }
 #if PURETUNE_MAC
-            if (exclusive && _output.IsOpen)
+            if (exclusive && _output.IsOpen && !(_sourceRate!=_mixerRate && _output.Supports(_sourceRate)))
             {
                 // AUHAL can change hog ownership in place, without restarting I/O.
                 if (!_output.TakeExclusive(out error)) return false;
                 _preferExclusive = true;
                 return true;
             }
-            if (!exclusive && _output.IsExclusive)
+            if (!exclusive && _output.IsExclusive && !_output.ChangedRate)
             {
                 if (!_output.ReturnToShared()) { error = "未能释放独占设备"; return false; }
                 _preferExclusive = false;
@@ -175,7 +203,7 @@ public sealed class BassGaplessEngine : IDisposable
         {
             if (_disposed || !_output.IsOpen || generation != _output.Generation) return;
             // Don't play through a different speaker when the user unplugs headphones.
-            if (_output.SelectedUnavailable)
+            if (_output.RouteLost)
             {
                 bool playing = _isPlaying;
                 if (playing) Pause();
@@ -202,7 +230,11 @@ public sealed class BassGaplessEngine : IDisposable
             if (_disposed || !EnsureMixer()) return false;
             if (_output.IsOpen)
             {
+#if PURETUNE_MAC
+                if (_output.IsExclusive == _preferExclusive && (!_output.IsExclusive || sourceRate == _mixerRate || !_output.Supports(sourceRate))) return true;
+#else
                 if (_output.IsExclusive == _preferExclusive && (!_output.IsExclusive || sourceRate == _mixerRate || !BassOutput.Accepts(sourceRate))) return true;
+#endif
                 if (!_output.Close()) return false;
             }
             if (_output.SelectedUnavailable)
@@ -329,6 +361,9 @@ public sealed class BassGaplessEngine : IDisposable
                 long posBytes = BassMix.ChannelGetPosition(_currentHandle, PositionFlags.Bytes);
                 if (posBytes < 0) return TimeSpan.Zero;
                 double sec = Bass.ChannelBytes2Seconds(_currentHandle, posBytes);
+#if PURETUNE_MAC
+                if(_currentTrack is { CueFrame: >=0 } cue)sec-=cue.CueFrame/75d;
+#endif
                 return sec > 0 ? TimeSpan.FromSeconds(sec) : TimeSpan.Zero;
             }
         }
@@ -399,7 +434,7 @@ public sealed class BassGaplessEngine : IDisposable
 
         try
         {
-            // 抗弱网网络缓冲配置：15 秒环形缓冲（~1-2MB 内存）抗住 Wi-Fi 抖动，10% 预缓冲（~1.5s）快速起播
+            // 网络预缓冲参数控制起播条件，不限制可定位网络流占用的总内存。
             Bass.Configure(Configuration.NetBufferLength, 15000);
             Bass.Configure(Configuration.NetPreBuffer, 10);
             Bass.Configure(Configuration.NetReadTimeOut, 30000);
@@ -459,6 +494,9 @@ public sealed class BassGaplessEngine : IDisposable
         if (replacement == 0) return 0;
         lock (_lock)
         {
+#if PURETUNE_MAC
+            ClearFadeLocked();
+#endif
             int old = _mixer;
             if (_currentHandle != 0)
             {
@@ -490,7 +528,8 @@ public sealed class BassGaplessEngine : IDisposable
             Bass.ChannelSetAttribute(m, (ChannelAttribute)0x15002 /* BASS_ATTRIB_MIXER_VOL */, _isMuted ? 0f : _volume);
     }
 
-    private static int CreateDecodeStream(TrackItem track, string url, bool isLocalFile, out double durationSec, out Errors lastErr)
+    private static int CreateDecodeStream(TrackItem track, string url, bool isLocalFile, out double durationSec,
+        out Errors lastErr)
     {
         Bass.CurrentDevice = 0;
         durationSec = track.DurationMs > 0 ? track.DurationMs / 1000.0 : 0;
@@ -526,13 +565,29 @@ public sealed class BassGaplessEngine : IDisposable
             double sec = Bass.ChannelBytes2Seconds(handle, lenBytes);
             if (sec > 0) durationSec = sec;
         }
+#if PURETUNE_MAC
+        if(track.CueFrame>=0)
+        {
+            const PositionFlags TrimEnd=(PositionFlags)0x10; // BASS_POS_END
+            var start=Bass.ChannelSeconds2Bytes(handle,track.CueFrame/75d);
+            var end=track.CueEnd>0?Bass.ChannelSeconds2Bytes(handle,track.CueEnd/75d):lenBytes;
+            if(start<0 || end<=start || end>lenBytes ||
+                (end<lenBytes && !Bass.ChannelSetPosition(handle,end,TrimEnd)) ||
+                !Bass.ChannelSetPosition(handle,start,PositionFlags.Bytes))
+            {
+                lastErr=Bass.LastError;Bass.StreamFree(handle);return 0;
+            }
+            durationSec=Bass.ChannelBytes2Seconds(handle,end-start);
+        }
+#endif
         return handle;
     }
 
     /// <summary>
-    /// 后台预取下一首解码流（仅拉取文件头与开头约 200KB 缓冲即待命，零磁盘写入）。
+    /// 后台预取下一首，省内存模式下优先使用可定位的短期文件。
     /// </summary>
-    public async Task<bool> PreloadNextAsync(TrackItem track, string url, bool isLocalFile, CancellationToken ct, Func<bool>? isValid = null)
+    public async Task<bool> PreloadNextAsync(TrackItem track, string url, bool isLocalFile, CancellationToken ct,
+        Func<bool>? isValid = null, Func<CancellationToken, Task<FileStream?>>? prepare = null)
     {
         if (_disposed || string.IsNullOrEmpty(url))
             return false;
@@ -545,16 +600,27 @@ public sealed class BassGaplessEngine : IDisposable
             if (_nextHandle != 0 && SameTrack(_nextTrack, track) && _nextUrl == url && _nextIsValid?.Invoke() != false)
                 return true;
         }
-        lock (_outputGate) if (!EnsureMixer()) return false;
 
         int newHandle = 0;
         double newDur = 0;
         Errors err = Errors.OK;
 
-        await Task.Run(() =>
+        await Task.Run(async () =>
         {
             if (ct.IsCancellationRequested || _disposed) return;
-            newHandle = CreateDecodeStream(track, url, isLocalFile, out newDur, out err);
+            using var buffered = !isLocalFile && prepare != null ? await prepare(ct).ConfigureAwait(false) : null;
+            lock (_lock)
+                if (ct.IsCancellationRequested || _disposed || generation != _preloadGeneration || isValid?.Invoke() == false) return;
+            lock (_outputGate) if (_disposed || ct.IsCancellationRequested || !EnsureMixer()) return;
+            if (buffered != null)
+            {
+                // On macOS BASS owns a separate descriptor. Disposing the producer
+                // unlinks the temporary file without interrupting decode.
+                newHandle = CreateDecodeStream(track, buffered.Name, true, out newDur, out err);
+                if (newHandle != 0) isLocalFile = true;
+            }
+            if (newHandle == 0 && !ct.IsCancellationRequested)
+                newHandle = CreateDecodeStream(track, url, isLocalFile, out newDur, out err);
         }, ct).ConfigureAwait(false);
 
         if (newHandle == 0)
@@ -678,6 +744,9 @@ public sealed class BassGaplessEngine : IDisposable
         if (startPosition is { } pos && pos > TimeSpan.Zero)
         {
             long bytePos = Bass.ChannelSeconds2Bytes(newHandle, pos.TotalSeconds);
+#if PURETUNE_MAC
+            if(track.CueFrame>0)bytePos+=Bass.ChannelSeconds2Bytes(newHandle,track.CueFrame/75d);
+#endif
             bool positioned = bytePos >= 0 && Bass.ChannelSetPosition(newHandle, bytePos, PositionFlags.Bytes);
             if (!positioned && !isLocalFile)
             {
@@ -753,6 +822,9 @@ public sealed class BassGaplessEngine : IDisposable
     private void AttachAsCurrentLocked(int handle, TrackItem track, double durationSec, bool isLocalFile,
         bool startPlaying, long playbackGeneration)
     {
+#if PURETUNE_MAC
+        ClearFadeLocked();
+#endif
         if (_currentHandle != 0)
             BassMix.MixerRemoveChannel(_currentHandle);
 
@@ -788,6 +860,9 @@ public sealed class BassGaplessEngine : IDisposable
 
         lock (_lock)
         {
+#if PURETUNE_MAC
+            if(channel==tail){tail=0;return;}
+#endif
             if (channel != _currentHandle || _disposed)
                 return;
 
@@ -823,6 +898,9 @@ public sealed class BassGaplessEngine : IDisposable
                 // Never tear down a WASAPI endpoint on its own mix thread.
                 // Leave a different-rate preload for the normal playback worker.
                 bool changeFormat = _output.IsExclusive && _nextNative && _nextRate != _mixerRate;
+#if PURETUNE_MAC
+                changeFormat &= MatchRate;
+#endif
                 if (_nextHandle != 0 && _nextTrack != null && !changeFormat)
                 {
                     int nextH = _nextHandle;
@@ -929,6 +1007,9 @@ public sealed class BassGaplessEngine : IDisposable
         lock (_lock)
         {
             _playWhenReady = false;
+#if PURETUNE_MAC
+            if(tail!=0)BassMix.ChannelFlags(tail,BassFlags.MixerChanPause,BassFlags.MixerChanPause);
+#endif
             _isPlaying = false;
             if (_currentHandle != 0)
                 BassMix.ChannelFlags(_currentHandle, BassFlags.MixerChanPause, BassFlags.MixerChanPause);
@@ -955,6 +1036,9 @@ public sealed class BassGaplessEngine : IDisposable
                 {
                     if (_playWhenReady && _currentHandle == handle)
                     {
+#if PURETUNE_MAC
+                        if(tail!=0)BassMix.ChannelFlags(tail,0,BassFlags.MixerChanPause);
+#endif
                         BassMix.ChannelFlags(handle, 0, BassFlags.MixerChanPause);
                         _isPlaying = true;
                         return true;
@@ -974,6 +1058,9 @@ public sealed class BassGaplessEngine : IDisposable
         {
             _playWhenReady = false;
             _isPlaying = false;
+#if PURETUNE_MAC
+            ClearFadeLocked();
+#endif
             oldCur = _currentHandle;
             _currentHandle = 0;
             _sourceRate = 0;
@@ -1040,7 +1127,13 @@ public sealed class BassGaplessEngine : IDisposable
             if (_currentDurationSec > 0 && targetSec > _currentDurationSec)
                 targetSec = _currentDurationSec;
 
+#if PURETUNE_MAC
+            ClearFadeLocked();
+#endif
             long bytePos = Bass.ChannelSeconds2Bytes(_currentHandle, targetSec);
+#if PURETUNE_MAC
+            if(_currentTrack is { CueFrame: >0 } cue)bytePos+=Bass.ChannelSeconds2Bytes(_currentHandle,cue.CueFrame/75d);
+#endif
             if (bytePos >= 0)
             {
                 ++_seekRevision;

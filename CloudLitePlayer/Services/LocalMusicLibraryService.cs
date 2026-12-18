@@ -15,7 +15,7 @@ public sealed record LocalMusicImportResult(
 /// Persistent index of original audio files. Imports never copy or modify audio. All file work runs
 /// off the caller's context; one service serializes loads/imports, and only publishes committed data.
 /// </summary>
-public sealed class LocalMusicLibraryService
+public sealed partial class LocalMusicLibraryService
 {
     private static readonly string[] Extensions = [".mp3", ".flac", ".m4a", ".m4b", ".mp4", ".wav", ".ogg", ".aif", ".aiff", ".mp2", ".mp1", ".ncm"];
     private static readonly HashSet<string> ExtensionSet = new(Extensions, StringComparer.OrdinalIgnoreCase);
@@ -112,7 +112,7 @@ public sealed class LocalMusicLibraryService
         try
         {
             await EnsureLoadedAsync(ct).ConfigureAwait(false);
-            var next = _entries.Where(e => paths != null && !paths.Contains(e.Path)).ToList();
+            var next = _entries.Where(e => paths != null && !paths.Contains(Identity(e.Path,e.CueFrame))).ToList();
             if (next.Count != _entries.Count)
             {
                 await Task.Run(() => SaveAsync(next, ct), ct).ConfigureAwait(false);
@@ -157,7 +157,7 @@ public sealed class LocalMusicLibraryService
         foreach (var saved in document.Tracks)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (saved is null || !TryNormalizeIndexedPath(saved.Path, out var path) || !seen.Add(path)) continue;
+            if (saved is null || !TryNormalizeIndexedPath(saved.Path, out var path) || !seen.Add(Identity(path,saved.CueFrame))) continue;
             // A disconnected drive or temporarily unavailable file must not disappear from the next
             // committed index. Validate actual bytes only for new imports; retain saved metadata here.
             var entry = CreateEntry(path, new LocalMusicMetadata
@@ -168,6 +168,7 @@ public sealed class LocalMusicLibraryService
                 DurationMs = Math.Clamp(saved.DurationMs, 0, TimeSpan.MaxValue.Ticks / TimeSpan.TicksPerMillisecond)
             });
             entry.Tags = saved.Tags;
+            entry.CueFrame=saved.CueFrame;entry.CueEnd=saved.CueEnd;
             result.Add(entry);
         }
         return result;
@@ -277,7 +278,8 @@ public sealed class LocalMusicLibraryService
 
     private static IReadOnlyList<TrackItem> Snapshot(IEnumerable<LibraryEntry> entries) => entries.Select((e, i) => new TrackItem
     {
-        Id = GetStableId(e.Path),
+        Id = GetStableId(Identity(e.Path,e.CueFrame)),
+        CueFrame=e.CueFrame,CueEnd=e.CueEnd,
         Source = MusicSource.Local,
         LocalFilePath = e.Path,
         LocalTags = e.Tags,
@@ -323,6 +325,8 @@ public sealed class LocalMusicLibraryService
     }
     private sealed class LibraryEntry
     {
+        public int CueFrame {get;set;}=-1;
+        public int CueEnd {get;set;}
         public string Path { get; set; } = string.Empty;
         public string Name { get; set; } = string.Empty;
         public string Artists { get; set; } = string.Empty;

@@ -154,6 +154,28 @@ async function run() {
       console.log(width, height, size, top)
       assert(top <= limit)
     }
+    assert.match(await text('.record-byline'), /56 分钟/)
+    await w.evaluate(() => (document.querySelector('main').scrollTop = 400))
+    await w.locator('#folded.show header').waitFor({ timeout: 3000 })
+    await w.waitForFunction(() => getComputedStyle(document.querySelector('#folded')).opacity === '1')
+    await w.screenshot({ path: '.build/screens/folded.png', scale: 'css' })
+    await click('topRecord')
+    await click('rowMenu')
+    await click('rowStyle:46')
+    assert.equal(
+      await w
+        .locator('#rows .row')
+        .first()
+        .evaluate((el) => el.offsetHeight),
+      46,
+    )
+    await click('rowMenu')
+    await click('rowStyle:hideAlbum')
+    assert(!(await w.locator('#rows .row').first().locator(':scope>:nth-child(4)').isVisible()))
+    await click('rowMenu')
+    await click('rowStyle:hideAlbum')
+    await click('rowMenu')
+    await click('rowStyle:56')
     await click('collapse')
     await measure(900, 590, 140)
     await click('collapse')

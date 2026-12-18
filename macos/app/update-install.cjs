@@ -42,6 +42,21 @@ async function validateBundle(app, version) {
     throw new UpdateError('应用签名或完整性检查未通过，已保留原版本。')
   })
 }
+async function stageDelta(target, file, release) {
+  await preflight(target, release.size)
+  await validateBundle(target, release.delta.from)
+  if ((await fs.lstat(file)).size !== release.delta.size) throw Error('增量文件长度异常')
+  const stage = await fs.mkdtemp(path.join(path.dirname(target), '.PureTune-Update-'))
+  try {
+    const candidate = path.join(stage, name)
+    await require('./delta.cjs').reconstruct(target, candidate, await fs.readFile(file), release)
+    await validateBundle(candidate, release.version)
+    return stage
+  } catch (e) {
+    await fs.rm(stage, { recursive: true, force: true }).catch(() => {})
+    throw e
+  }
+}
 async function stageImage(target, dmg, release) {
   await preflight(target, release.size)
   const mount = await fs.mkdtemp(path.join(os.tmpdir(), 'pt-mount-'))
@@ -74,8 +89,9 @@ async function stageImage(target, dmg, release) {
 async function handoff(target, stage, home) {
   const helper = path.join(target, 'Contents/Resources/UpdateHelper')
   try {
+    const nonce = randomUUID()
     await new Promise((resolve, reject) => {
-      const child = spawn(helper, [String(process.pid), target, stage, home, randomUUID()], {
+      const child = spawn(helper, [String(process.pid), target, stage, home, nonce], {
         detached: true,
         stdio: ['ignore', 'pipe', 'ignore'],
       })
@@ -97,9 +113,10 @@ async function handoff(target, stage, home) {
         resolve()
       })
     })
+    return nonce
   } catch {
     await fs.rm(stage, { recursive: true, force: true }).catch(() => {})
     throw new UpdateError('无法启动更新助手，已保留原版本。')
   }
 }
-module.exports = { preflight, stageImage, validateBundle, handoff }
+module.exports = { preflight, stageImage, stageDelta, validateBundle, handoff }

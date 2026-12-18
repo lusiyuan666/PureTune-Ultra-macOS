@@ -60,11 +60,21 @@ export const time = (t) => {
 }
 export const rpc = (op, args) => window.pure.invoke(op, args)
 export function toast(message) {
-  const t = $('#toast')
+  const dialog = $('dialog[open]')
+  let t = $('#toast')
+  if (dialog) {
+    t = dialog.querySelector('.inlineNotice') || document.createElement('p')
+    t.setAttribute('role', 'status')
+    t.className = 'inlineNotice'
+    if (!t.isConnected) dialog.append(t)
+  }
   t.innerText = String(message?.message || message).replace(/^Error invoking remote method .*?Error: /, '')
   t.classList.add('show')
   clearTimeout(toast.timer)
-  toast.timer = setTimeout(() => t.classList.remove('show'), 3200)
+  toast.timer = setTimeout(() => {
+    t.classList.remove('show')
+    if (dialog) t.remove()
+  }, 3800)
 }
 export function guard(fn) {
   return (...args) => {
@@ -93,8 +103,12 @@ export function pop(anchor, html) {
 }
 export function modal(html) {
   const d = $('dialog')
+  const before = d.open && d.contains(document.activeElement) ? document.activeElement.dataset.act : null
   d.innerHTML = btn('closeDialog', 'X', '', '关闭', 'close') + html
+  const title = d.querySelector('h2,h3')
+  d.setAttribute('aria-label', title?.innerText?.trim() || title?.textContent?.trim() || '选项')
   if (!d.open) d.showModal()
+  else if (before) d.querySelector('[data-act="' + CSS.escape(before) + '"]')?.focus({ preventScroll: true })
 }
 document.addEventListener(
   'error',

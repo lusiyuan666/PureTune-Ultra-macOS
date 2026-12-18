@@ -5,12 +5,14 @@
 #include <string.h>
 #include <math.h>
 #include "bass.h"
+#include "Equalizer.h"
 
 // Core Audio owns the hardware. BASS runs exclusively on the no-sound device.
 // This avoids a device listener trying to reopen an endpoint when hog mode changes.
 typedef struct {
     AudioUnit unit;
     DWORD mixer;
+    PTProcessor tone;
     _Atomic(float) level;
     _Atomic(float) history[512];
     _Atomic(unsigned) cursor;
@@ -27,6 +29,7 @@ static OSStatus render(void *context, AudioUnitRenderActionFlags *flags,
     DWORD n = BASS_ChannelGetData(out->mixer, pcm, wanted);
     if (n > wanted) n = 0; // BASS error sentinel
     if (n < wanted) memset((char *)pcm + n, 0, wanted - n);
+    PTProcess(&out->tone,pcm,frames);
     buffer->mDataByteSize = wanted;
     float max = 0;
     for (size_t i = 0; i < n / sizeof(float); i++) {
@@ -120,6 +123,7 @@ Output *PTOutputOpen(AudioDeviceID id, int rate, DWORD mixer, OSStatus *status) 
     Output *out = calloc(1,sizeof(Output));
     if (!component || !out) { free(out); *status = -1; return NULL; }
     out->mixer = mixer;
+    atomic_init(&out->tone.state,0);
     atomic_init(&out->level, 0);
     atomic_init(&out->cursor,0);
     for (int i=0;i<512;i++) atomic_init(&out->history[i],0);
@@ -144,3 +148,49 @@ Output *PTOutputOpen(AudioDeviceID id, int rate, DWORD mixer, OSStatus *status) 
 
 OSStatus PTOutputStart(Output *out) { return AudioOutputUnitStart(out->unit); }
 OSStatus PTOutputStop(Output *out) { return AudioOutputUnitStop(out->unit); }
+
+// Device configuration runs on the playback worker, never in render().
+int PTTransport(AudioDeviceID id) {
+    AudioObjectPropertyAddress key = { kAudioDevicePropertyTransportType,
+        kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain };
+    UInt32 value = 0, size = sizeof(value);
+    if (AudioObjectGetPropertyData(id,&key,0,NULL,&size,&value)) return 0;
+    switch (value) {
+        case kAudioDeviceTransportTypeBuiltIn: return 1;
+        case kAudioDeviceTransportTypeUSB: return 2;
+        case kAudioDeviceTransportTypeThunderbolt: return 3;
+        case kAudioDeviceTransportTypeBluetooth:
+        case kAudioDeviceTransportTypeBluetoothLE: return 4;
+        case kAudioDeviceTransportTypeAirPlay: return 5;
+        case kAudioDeviceTransportTypeVirtual: return 6;
+        case kAudioDeviceTransportTypeHDMI: return 7;
+        default: return 0;
+    }
+}
+int PTCanSetRate(AudioDeviceID id,int rate) {
+    int kind = PTTransport(id);
+    if (kind<1 || kind>3 || rate<8000 || rate>768000) return 0;
+    AudioObjectPropertyAddress prop={kAudioDevicePropertyNominalSampleRate,
+        kAudioObjectPropertyScopeGlobal,kAudioObjectPropertyElementMain};
+    Boolean writable = false;
+    if(AudioObjectIsPropertySettable(id,&prop,&writable) || !writable) return 0;
+    prop.mSelector=kAudioDevicePropertyAvailableNominalSampleRates;
+    AudioValueRange range[128];
+    UInt32 size=sizeof(range);
+    if(AudioObjectGetPropertyData(id,&prop,0,NULL,&size,range) || size>sizeof(range))return 0;
+    for(unsigned i=0;i<size/sizeof(AudioValueRange);i++){
+        if(range[i].mMinimum<=rate && rate<=range[i].mMaximum)return 1;
+    }
+    return 0;
+}
+int PTRequestRate(AudioDeviceID id,int rate) {
+    if (!PTCanSetRate(id,rate)) return 0;
+    AudioObjectPropertyAddress prop={kAudioDevicePropertyNominalSampleRate,
+        kAudioObjectPropertyScopeGlobal,kAudioObjectPropertyElementMain};
+    Float64 hz=rate;
+    return !AudioObjectSetPropertyData(id,&prop,0,NULL,sizeof(hz),&hz);
+}
+
+int PTSetTone(Output *out, int rate, const int gains[10], int level) {
+    return out && gains && rate>0 ? PTConfigure(&out->tone,rate,gains,level):0;
+}

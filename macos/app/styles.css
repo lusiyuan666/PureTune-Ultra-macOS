@@ -224,11 +224,23 @@ header strong {
   width: 6px;
   height: 4px;
 }
+@property --scroll-thumb {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: transparent;
+}
+:is(main, .qrows, .commentRows, #skinOptions, .navscroll) {
+  transition-property: --scroll-thumb;
+  transition-duration: .22s;
+}
+:is(main, .qrows, .commentRows, #skinOptions, .navscroll):is(:hover,:focus-visible,:active) {
+  --scroll-thumb: #837e9266;
+}
 ::-webkit-scrollbar-thumb {
-  background: #7e768636;
+  background: var(--scroll-thumb);
   border-radius: 5px;
 }
-::-webkit-scrollbar-thumb:hover {
+::-webkit-scrollbar-thumb:hover, ::-webkit-scrollbar-thumb:active {
   background: #655d7188;
 }
 .art {

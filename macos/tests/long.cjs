@@ -61,16 +61,40 @@ async function run() {
     assert.equal(keys.length, 3)
     const select = (n) => call('select', { key: keys[n], keys })
     await select(0)
+    if (process.env.LYRIC_MOTION)
+      await w.evaluate(async (motion) => {
+        const p = await import('./player.js')
+        p.cfg.lyricMotion = motion
+        p.resizeLyrics(true)
+      }, process.env.LYRIC_MOTION)
     await click('lyrics')
     await w.locator('.line.active').waitFor()
     await w.waitForTimeout(520)
     const stats = await w.evaluate(async () => {
       const times = [],
         seen = new Set()
+      const stalls = [],
+        longFrames = []
+      const observer = new PerformanceObserver((list) => {
+        for (const f of list.getEntries())
+          longFrames.push({
+            duration: Math.round(f.duration),
+            blocked: Math.round(f.blockingDuration),
+            scripts: f.scripts
+              .slice(0, 4)
+              .map((s) => [
+                s.sourceFunctionName,
+                Math.round(s.duration),
+                Math.round(s.forcedStyleAndLayoutDuration),
+              ]),
+          })
+      })
+      observer.observe({ type: 'long-animation-frame' })
       let first, prev
       await new Promise((resolve) =>
         requestAnimationFrame(function sample(t) {
           if (!first) first = t
+          if (prev && t - prev > 50) stalls.push([Math.round(t - first), Math.round(t - prev)])
           if (prev) times.push(t - prev)
           prev = t
           const current = document.querySelector('.line.active')
@@ -79,8 +103,11 @@ async function run() {
           else resolve()
         }),
       )
+      observer.disconnect()
       times.sort((a, b) => a - b)
       return {
+        stalls,
+        longFrames,
         rows: document.querySelectorAll('.line').length,
         changes: seen.size,
         frames: times.length,

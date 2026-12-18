@@ -114,9 +114,19 @@ async function run() {
     // Native transitions can outlast a fixed animation delay, especially during
     // desktop lyric panel teardown. Always inspect the actual main window.
     const native = await app.browserWindow(w)
+    const allowInactive = process.env.TEST_INACTIVE_SPACE === '1'
+    const initialBounds = await native.evaluate((win) => win.getBounds())
     async function fullscreen(expected) {
       for (let poll = 0; poll < 60; poll++) {
-        if ((await native.evaluate((win) => win.isFullScreen())) === expected) return
+        const [regular, simple] = await native.evaluate((win) => [
+          win.isFullScreen(),
+          win.isSimpleFullScreen(),
+        ])
+        if (expected && (regular || (allowInactive && simple))) {
+          console.log('entered', regular ? 'native Space' : 'simple fullscreen on inactive Space')
+          return
+        }
+        if (!expected && !regular && !simple) return
         await wait(140)
       }
       assert.fail('native full screen did not reach ' + expected)
@@ -133,6 +143,7 @@ async function run() {
       const p = getComputedStyle(document.querySelector('#immersive'))
       return p.opacity === '0' && p.visibility === 'hidden' && !document.querySelector('#shell').inert
     })
+    if (allowInactive) assert.deepEqual(await native.evaluate((win) => win.getBounds()), initialBounds)
     console.log('PASS rapid lyric reversals and fullscreen return')
     await click('queue')
     await w.locator('#drawer .qrow').first().waitFor()

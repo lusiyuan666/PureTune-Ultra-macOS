@@ -43,3 +43,21 @@ test('clock handles mixer jitter, stale samples, seek, pause and reverse positio
   c.sync(700, false, 430)
   assert.equal(c.read(480), 700)
 })
+test('immersive spring, release, role cues and interludes', async () => {
+  const { spring, heldNote, voice, restWindow } = await motion
+  for (const speed of [-100, 0, 3, 100]) {
+    const curve = spring(speed)
+    assert.equal(curve[0], 0)
+    assert.equal(curve.at(-1), 1)
+    assert(curve.every((t) => t >= -0.05 && t < 1.06))
+  }
+  assert(heldNote(700, 1700).glow > heldNote(200, 200).glow)
+  assert.equal(heldNote(3000, 1700).glow, 0)
+  assert.equal(heldNote(3000, 1700).y, 0)
+  assert.equal(voice('女：星河'), 'right')
+  assert.equal(voice('【和声】晚风'), 'backing')
+  assert.equal(voice('男孩的夏天'), '')
+  assert.equal(restWindow({ ms: 0, words: [] }, { ms: 9500 }), null)
+  assert.equal(restWindow({ ms: 0, words: [{ startMs: 0, durationMs: 7200 }] }, { ms: 8800 }), null)
+  assert.deepEqual(restWindow(null, { ms: 5000 }), { start: 0, end: 5000 })
+})

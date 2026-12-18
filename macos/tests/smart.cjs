@@ -1,0 +1,23 @@
+const assert = require('node:assert/strict')
+const fixture = require('./playback-fixture.cjs')
+fixture(async ({ w, rpc, keys, click, wait }) => {
+  await wait(350)
+  await click('nav:smart')
+  await w.locator('#smartPick').waitFor({ timeout: 4000 })
+  const index = await rpc('smartLibrary')
+  assert.equal(index.length, 4)
+  assert(index.find((t) => t.key === keys[0]).plays >= 1)
+  await click('rules')
+  await w.locator('#rules input[name=name]').fill('本周本地')
+  await w.locator('#rules input[name=days]').fill('7')
+  await w.locator('#rules select[name=source]').selectOption('2')
+  await w.locator('#rules button').click()
+  await w.waitForFunction(() => document.querySelectorAll('#rows .row').length === 1)
+  await w.screenshot({ path: '.build/screens/smart.png', scale: 'css' })
+  await click('dropRule')
+  await w.waitForFunction(() => document.querySelectorAll('#rows .row').length === 4)
+  console.log('PASS smart index, rule preview, create, filter, delete')
+}).catch((e) => {
+  console.error(e)
+  process.exitCode = 1
+})

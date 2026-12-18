@@ -1,0 +1,41 @@
+const assert = require('node:assert/strict'),
+  fs = require('node:fs'),
+  path = require('node:path')
+const fixture = require('./playback-fixture.cjs')
+fixture(async ({ app, rpc, click, wait, folder, w, keys }) => {
+  const file = path.join(folder, '01 暮色.wav')
+  const out = path.join(folder, '副本.wav')
+  const before = fs.readFileSync(file)
+  const choose = (file) =>
+    app.evaluate(({ dialog }, file) => {
+      dialog.showSaveDialog = async () => ({ canceled: false, filePath: file })
+    }, file)
+  await choose(file)
+  await assert.rejects(rpc('tagCopy', { key: keys[0], keys: ['a', 'b', 'c'] }), /文件名/)
+  await choose(out)
+  await click('more:' + keys[0])
+  await click('tags:' + keys[0])
+  const fields = w.locator('#tags input')
+  await fields.nth(0).fill('云端 "旋律"')
+  await fields.nth(1).fill('新歌手')
+  await fields.nth(2).fill('新专辑')
+  await w.locator('#tags button').click()
+  assert(!fs.existsSync(out))
+  assert.match(await w.locator('#tags [role=status]').textContent(), /→/)
+  await w.locator('#tags button').click()
+  await wait(850)
+  if (await w.locator('#tags').count()) console.log(await w.locator('#tags [role=status]').textContent())
+  assert(fs.existsSync(out))
+  assert.equal(fs.readFileSync(out).readUInt32LE(4) + 8, fs.statSync(out).size)
+  assert(before.equals(fs.readFileSync(file)))
+  const song = (await rpc('local')).songs.at(-1)
+  console.log(song.name, song.artists, song.album)
+  assert.deepEqual([song.name, song.artists, song.album], ['云端 "旋律"', '新歌手', '新专辑'])
+  await rpc('select', { key: song.key, keys: [song.key] })
+  await wait(500)
+  assert((await rpc('state')).state.playing)
+  console.log('PASS preview, collision, metadata, original bytes, copy plays')
+}).catch((e) => {
+  console.error(e)
+  process.exitCode = 1
+})

@@ -142,6 +142,10 @@ public class TrackItem : INotifyPropertyChanged
     public MusicSource Source { get; set; } = MusicSource.Netease;
     /// <summary>本地歌曲的原文件绝对路径；导入只建立索引，不复制音频。</summary>
     public string LocalFilePath { get; set; } = string.Empty;
+#if PURETUNE_MAC
+    public int CueFrame {get;set;} = -1;
+    public int CueEnd {get;set;}
+#endif
     public bool IsLocal => Source == MusicSource.Local;
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool IsImported { get; set; }

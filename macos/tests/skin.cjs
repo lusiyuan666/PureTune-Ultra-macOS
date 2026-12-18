@@ -53,6 +53,19 @@ async function run() {
     await click('volumeCard')
     await expect('#levelCard input')
     await shot('v25-controls')
+    assert(
+      await w.evaluate(() => {
+        const b = (selector) => document.querySelector(selector).getBoundingClientRect()
+        return (
+          b('aside').left >= 0 &&
+          b('.gear').top >= 0 &&
+          b('#player').right < innerWidth &&
+          b('#player .info').width >= 108 &&
+          b('#player .progress').right < b('#player .quality').left
+        )
+      }),
+      'narrow player and window must remain inside viewport',
+    )
     await w.keyboard.press('Escape')
     await click('addCurrent')
     await expect('#popup [data-act^="heart:"]')
@@ -78,6 +91,22 @@ async function run() {
       await w.waitForFunction((e) => document.documentElement.dataset.lyrics === e, effect)
     }
     await field('LyricsMode').selectOption('Light')
+    await field('LyricsBackdrop').selectOption('Classic')
+    assert.equal(await field('LyricsMode').inputValue(), 'Dark')
+    assert.equal(await w.locator('#inkCode').innerText(), '#FFFFFF')
+    await w.waitForFunction(async () => {
+      const img = new Image()
+      img.src = document.querySelector('#skinScene').style.backgroundImage.slice(5, -2)
+      try {
+        await img.decode()
+        return img.width === 512
+      } catch {
+        return false
+      }
+    })
+    await shot('v31-classic')
+    await field('LyricsMode').selectOption('Light')
+    assert.equal(await field('LyricsBackdrop').inputValue(), 'CinematicCover')
     await skin('choose:LyricsHighlight:Cover')
     await shot('v25-lyric')
     await skin('compare')

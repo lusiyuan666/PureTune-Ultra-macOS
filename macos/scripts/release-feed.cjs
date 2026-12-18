@@ -23,6 +23,13 @@ async function sign() {
     size: fs.statSync(file).size,
     sha256: hash.digest('hex'),
   }
+  const local = process.argv.includes('--local')
+  if (process.env.DELTA_FROM) {
+    const { deltaName } = require('../app/update-feed.cjs')
+    const from = process.env.DELTA_FROM
+    const bytes = fs.readFileSync(path.resolve('artifacts', deltaName(from, version)))
+    data.delta = { from, size: bytes.length, sha256: crypto.createHash('sha256').update(bytes).digest('hex') }
+  }
   const payload = JSON.stringify(data)
   const signature = execFileSync('.build/tools/update-key', ['sign'], {
     input: payload,
@@ -30,10 +37,15 @@ async function sign() {
   }).trim()
   const envelope = JSON.stringify({ payload, signature }, null, 2) + '\n'
   verifyEnvelope(envelope, channel)
-  fs.mkdirSync('../updates', { recursive: true })
-  fs.writeFileSync('../updates/' + channel + '.json', envelope)
+  if (!local) {
+    fs.mkdirSync('../updates', { recursive: true })
+    fs.writeFileSync('../updates/' + channel + '.json', envelope)
+  }
   fs.writeFileSync(
-    'artifacts/' + (channel === 'stable' ? 'update-macos' : 'update-macos-beta') + '.json',
+    'artifacts/' +
+      (local ? 'local-' : '') +
+      (channel === 'stable' ? 'update-macos' : 'update-macos-beta') +
+      '.json',
     envelope,
   )
   fs.writeFileSync(file + '.sha256', data.sha256 + '  ' + filename(version) + '\n')

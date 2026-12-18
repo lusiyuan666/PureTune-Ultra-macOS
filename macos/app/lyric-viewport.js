@@ -1,4 +1,4 @@
-import { focus, bands, step, syllable } from './lyric-motion.js'
+import { focus, bands, step, syllable, spring, voice, heldNote, restWindow } from './lyric-motion.js'
 import { $, esc } from './ui-kit.js'
 
 // Binary search also handles rewinds, timing offsets and duplicate timestamps.
@@ -28,7 +28,11 @@ export class LyricViewport {
       this.stop()
       for (const node of this.nodes.values()) {
         node.cursor = 0
-        for (const w of node.parts) w.el.style.transform = ''
+        for (const w of node.parts) {
+          w.el.style.transform = ''
+          w.el.style.textShadow = ''
+          w.glow = 0
+        }
       }
       if (this.rows.length && !this.view.classList.contains('browse')) this.center()
     })
@@ -47,7 +51,9 @@ export class LyricViewport {
   }
   reset(rows, empty) {
     this.stop()
+    this.dots = null
     this.nodes.clear()
+    this.hasVoices = false
     this.active = -2
     this.rows = rows
     this.scale =
@@ -90,6 +96,7 @@ export class LyricViewport {
     for (const [i, node] of this.nodes) {
       if (i < a || i >= b) {
         node.glide?.cancel()
+        if (this.dots?.parentElement === node) this.dots = null
         node.remove()
         this.nodes.delete(i)
       }
@@ -102,12 +109,18 @@ export class LyricViewport {
         node = document.createElement('button')
       node.dataset.act = 'jump:' + i
       node.className = 'line'
+      if (this.cfg.lyricMotion === 'immersive') {
+        node.dataset.voice = voice(line.text)
+        if (node.dataset.voice) this.hasVoices = true
+        node.rest = restWindow(this.rows[i - 1], line)
+      }
       node.innerHTML = `<span class="verse"><b>${this.words(line)}</b>${this.cfg.roman && line.romanization ? '<small>' + esc(line.romanization) + '</small>' : ''}${this.cfg.translate && line.translation ? '<small>' + esc(line.translation) + '</small>' : ''}</span>`
       node.parts = [...node.querySelectorAll('[data-ms]')].map((el) => ({
         el,
         start: Number(el.dataset.ms),
         duration: Math.max(1, Number(el.dataset.dur)),
       }))
+      node.until = node.parts.reduce((latest, w) => Math.max(latest, w.start + w.duration), line.ms)
       node.ordered = node.parts.every((p, n, parts) => !n || p.start >= parts[n - 1].start)
       node.cursor = 0
       this.box.insertBefore(node, this.nodes.get(i + 1) || null)
@@ -166,6 +179,12 @@ export class LyricViewport {
       }
     }
   }
+  preview(i, ms) {
+    this.active = i
+    this.center(true)
+    this.highlight()
+    this.sweep(ms)
+  }
   move(i, browse) {
     if (i === this.active) return
     this.active = i
@@ -190,7 +209,7 @@ export class LyricViewport {
     this.view.scrollTop = pos
     return this.view.scrollTop
   }
-  center() {
+  center(immediate = false) {
     if (!this.rows.length || !this.viewHeight) return
     const i = Math.max(0, this.active)
     const adjacent = this.anchor != null && Math.abs(i - this.anchor) === 1
@@ -200,13 +219,24 @@ export class LyricViewport {
     const old = this.view.scrollTop
     if (Math.abs(top - old) < 0.6 && i === this.anchor) return
     const carry = new Map()
-    for (const [n, node] of this.nodes) if (node.glide) carry.set(n, this.residual(node))
+    const velocities = new Map()
+    for (const [n, node] of this.nodes) {
+      if (!node.glide) continue
+      carry.set(n, this.residual(node))
+      const curve = node.curve
+      if (!curve) continue
+      const t = (node.glide.currentTime - node.lag) / node.duration
+      if (t >= 0 && t < 1) {
+        const j = Math.floor(t * (curve.length - 1))
+        velocities.set(n, (-node.start * (curve[j + 1] - curve[j]) * (curve.length - 1)) / node.duration)
+      }
+    }
     this.stop()
     this.anchor = i
     // Move layout once. Animate only composited offsets, preserving the
     // previous presentation if a new cue arrives during a tall step.
     this.view.scrollTop = top
-    if (this.reduced.matches) return
+    if (this.reduced.matches || immediate) return
     const delta = this.view.scrollTop - old
     const transition = step(
       delta,
@@ -221,19 +251,67 @@ export class LyricViewport {
       if (Math.abs(shift) < 0.25 || y > this.viewHeight + margin || y + this.heights.get(n) < -margin)
         continue
       node.start = shift
+      const rich =
+        this.cfg.lyricMotion === 'immersive' && !document.documentElement.classList.contains('energySaver')
+      node.duration =
+        this.cfg.lyricMotion === 'light' ? Math.min(transition.duration, 240) : transition.duration
+      node.lag = velocities.has(n) || this.cfg.lyricMotion === 'light' ? 0 : transition.delay(n - i)
+      node.curve = rich ? spring((-(velocities.get(n) || 0) * node.duration) / shift) : null
       node.glide = node.animate(
         [{ transform: 'translateY(' + shift + 'px)' }, { transform: 'translateY(0px)' }],
         {
-          duration: transition.duration,
-          delay: transition.delay(n - i),
+          duration: node.duration,
+          delay: node.lag,
           fill: 'backwards',
-          easing: 'cubic-bezier(.24,.04,.19,1)',
+          easing: node.curve ? 'linear(' + node.curve.join(',') + ')' : 'cubic-bezier(.24,.04,.19,1)',
         },
       )
     }
   }
   sweep(ms) {
-    const node = this.nodes.get(this.active)
+    const rich =
+      this.cfg.lyricMotion === 'immersive' &&
+      !this.reduced.matches &&
+      !document.documentElement.classList.contains('energySaver')
+    const next = this.nodes.get(this.active + 1)
+    const rest = next?.rest
+    if (rich && rest && ms >= rest.start && ms < rest.end && !this.view.classList.contains('browse')) {
+      if (!this.dots) {
+        this.dots = document.createElement('span')
+        this.dots.className = 'restDots'
+        this.dots.setAttribute('aria-hidden', 'true')
+        this.dots.innerHTML = '<i></i><i></i><i></i>'
+      }
+      if (this.dots.parentNode !== next) next.append(this.dots)
+      const span = rest.end - rest.start
+      const t = ms - rest.start
+      const beat = (2 * Math.PI * t) / (span / Math.max(1, Math.round(span / 1500)))
+      this.dots.style.opacity = String(Math.min(1, t / 340, (span - t) / 430))
+      for (let j = 0; j < 3; j++) {
+        const phase = beat - j * 0.68
+        const dot = this.dots.children[j]
+        dot.style.transform = 'scale(' + (0.84 + 0.16 * Math.sin(phase)) + ')'
+        dot.style.opacity = String(0.67 + 0.33 * Math.sin(phase))
+      }
+    } else if (this.dots) {
+      this.dots.remove()
+      this.dots = null
+    }
+    const current = this.nodes.get(this.active)
+    this.paint(current, ms, rich)
+    if (this.cfg.lyricMotion === 'immersive' && this.hasVoices) {
+      for (const [index, node] of this.nodes) {
+        if (!node.dataset.voice) continue
+        const overlap = !!node.dataset.voice && index < this.active && ms < node.until
+        if (overlap !== !!node.overlap) {
+          node.overlap = overlap
+          node.classList.toggle('overlap', overlap)
+        }
+        if (overlap) this.paint(node, ms, rich)
+      }
+    }
+  }
+  paint(node, ms, rich) {
     if (!node?.parts.length) return
     const reset = ms < node.lastTime
     if (reset) node.cursor = 0
@@ -243,7 +321,13 @@ export class LyricViewport {
       const w = node.parts[n]
       const elapsed = ms - w.start
       if (!reset && node.ordered && elapsed < 0) break
-      const { ink, y, scale, done } = syllable(elapsed, w.duration)
+      const { ink, y, scale, done, glow = 0 } = (rich ? heldNote : syllable)(elapsed, w.duration)
+      if ((w.glow || 0) !== glow) {
+        w.glow = glow
+        w.el.style.textShadow = glow
+          ? '0 0 ' + glow + 'px color-mix(in srgb,var(--lyric-ink) 48%,transparent)'
+          : ''
+      }
       if (done && node.cursor === n) node.cursor++
       if (w.ink !== ink) {
         const edge = ink * (w.width + w.feather) - w.offset
@@ -255,9 +339,13 @@ export class LyricViewport {
           'px)'
         w.ink = ink
       }
-      if (!reduced) {
+      if (!reduced && this.cfg.lyricMotion !== 'light') {
         w.el.style.transform = y
-          ? 'translateY(' + -Math.min(1.8, this.em * 0.038) * y + 'px) scale(' + scale + ')'
+          ? 'translateY(' +
+            -(rich ? Math.min(4.8, this.em * 0.087) : Math.min(1.8, this.em * 0.038)) * y +
+            'px) scale(' +
+            scale +
+            ')'
           : ''
       }
     }

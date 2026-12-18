@@ -9,7 +9,7 @@ namespace CloudLitePlayer.Services;
 
 /// <summary>
 /// BASS 浮点混音，独占优先跟随音源，共享跟随系统。相同输出格式的曲目使用无缝拼接。
-/// - 剩余 ~14 秒延迟请求下一首直链并预热解码流（约 200KB 缓冲，零磁盘写入）。
+/// - 剩余 ~14 秒延迟请求下一首直链并预热解码流。
 /// - 保留全部原有队列、淡出暂停、音质切换、后台低占用模式与诊断日志。
 /// </summary>
 public class AudioPlayerService : IDisposable
@@ -142,6 +142,41 @@ public class AudioPlayerService : IDisposable
     public bool ExclusiveRequested => _engine.ExclusiveRequested;
     public string OutputDescription => _engine.OutputDescription;
     public string OutputDeviceId => _engine.OutputDeviceId;
+    internal int PlaybackRoute => _engine.PlaybackRoute;
+#if PURETUNE_MAC
+    internal Func<bool>? StopBoundary;
+    internal Func<bool>? StopAtEnd;
+    internal Dictionary<string,BassOutput.Tone> Profiles => _engine.Profiles;
+    internal BassOutput.Tone CurrentTone => _engine.CurrentTone;
+    internal void SetTone(BassOutput.Tone tone) => _engine.SetTone(tone);
+    internal int CrossfadeSeconds;
+    internal Func<bool>? PreventFade;
+    internal object InspectOutput() => _engine.InspectOutput();
+    internal async Task FadeBeforeDeviceChange()
+    {
+        if(!IsPlaying || _engine.Volume<=0) return;
+        CancelFadeOut();
+        _fadeCts=new CancellationTokenSource();
+        var token=_fadeCts.Token;
+        double start=_engine.Volume;
+        try
+        {
+            for(int step=1;step<=5;++step)
+            {
+                await Task.Delay(12,token);
+                _engine.Volume=Math.Min(_targetVolume,start*(1+Math.Cos(Math.PI*step/5))/2);
+            }
+        }
+        catch(OperationCanceledException) { }
+    }
+    internal void FinishDeviceChange(double target)
+    {
+        if(!IsPlaying) { Volume=target;return; }
+        _targetVolume=Math.Clamp(target,0,1);
+        FadeInFromSilence(140);
+    }
+    internal bool MatchRate {get=>_engine.MatchRate;set=>_engine.MatchRate=value;}
+#endif
     public void RestoreOutputPreference(bool exclusive, string? id = null) => _engine.RestoreOutputPreference(exclusive, id);
     public bool SetOutputDevice(string id, out string error)
     {
@@ -218,7 +253,8 @@ public class AudioPlayerService : IDisposable
                 }
 
                 _playWhenReady = IsPlaying = _engine.IsPlaying;
-                if (IsPlaying && !_uiUpdatesSuspended)
+                // 后台仍需低频时钟驱动听歌计时、断点保存、断流检测和下一首预取。
+                if (IsPlaying)
                     _timer?.Start();
 
                 PositionUpdated?.Invoke(TimeSpan.Zero, Duration);
@@ -260,6 +296,9 @@ public class AudioPlayerService : IDisposable
                 _timer?.Stop();
                 PlayStateChanged?.Invoke(false);
 
+#if PURETUNE_MAC
+                if(StopAtEnd?.Invoke()==true)return;
+#endif
                 var next = GetNextTrack(manual: false);
                 if (next != null)
                     RequestPlayTrack?.Invoke(next);
@@ -327,7 +366,13 @@ public class AudioPlayerService : IDisposable
                 _lastPosAdvanceTickMs = Environment.TickCount64;
             }
 
-            // 剩余 <= 14s 按需延迟拿链 + 预热下一首解码句柄（防防盗链过期，内存增量 < 1MB）
+            // 剩余 <= 14s 按需延迟拿链 + 预热下一首解码句柄（避免链接过期）
+#if PURETUNE_MAC
+            if(StopBoundary?.Invoke()==true)return;
+            if (CrossfadeSeconds>0 && _pendingGeneration==0 && _pendingSeekTarget==null && !IsFadingOut
+                && (dur-pos).TotalSeconds<=CrossfadeSeconds && PreventFade?.Invoke()!=true)
+                _engine.TryCrossfade(CurrentTrack,CrossfadeSeconds);
+#endif
             if (dur.TotalSeconds > 18 && CurrentTrack != null && _prefetchTriggeredForTrackId != CurrentTrack.Id)
             {
                 double remaining = (dur - pos).TotalSeconds;
@@ -455,7 +500,8 @@ public class AudioPlayerService : IDisposable
         if (track != null) PreloadNextUrl(track, url, isLocalFile);
     }
 
-    public void PreloadNextUrl(TrackItem track, string url, bool isLocalFile = false, Func<bool>? isValid = null)
+    public void PreloadNextUrl(TrackItem track, string url, bool isLocalFile = false, Func<bool>? isValid = null,
+        Func<CancellationToken, Task<System.IO.FileStream?>>? prepare = null)
     {
         if (string.IsNullOrEmpty(url) || isValid?.Invoke() == false)
             return;
@@ -471,7 +517,7 @@ public class AudioPlayerService : IDisposable
         async Task PreloadAsync()
         {
             // 同步进入引擎，先捕获预加载代次，再把原生开流移到后台。
-            try { await _engine.PreloadNextAsync(track, url, isLocalFile, ct, isValid); }
+            try { await _engine.PreloadNextAsync(track, url, isLocalFile, ct, isValid, prepare); }
             catch (OperationCanceledException) { }
         }
     }

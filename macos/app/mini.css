@@ -1,0 +1,297 @@
+* {
+  box-sizing: border-box;
+}
+[hidden] {
+  display: none !important;
+}
+body {
+  margin: 0;
+  overflow: hidden;
+  color: #fff;
+  background: #22232a99;
+  -webkit-user-select: none;
+  font:
+    13px -apple-system,
+    BlinkMacSystemFont,
+    sans-serif;
+  --tint: #4a5371;
+}
+#haze {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(140deg, color-mix(in srgb, var(--tint) 70%, #191920) 0%, #16171fd9 85%);
+  z-index: -1;
+  transition: background 0.4s;
+}
+button,
+input {
+  -webkit-app-region: no-drag;
+  cursor: pointer;
+  color: inherit;
+  accent-color: #fff;
+}
+button {
+  display: grid;
+  place-items: center;
+  flex: none;
+  border: none;
+  background: none;
+  border-radius: 9px;
+  padding: 6px;
+}
+button:hover,
+button:focus-visible {
+  background: #ffffff25;
+}
+button.on {
+  color: #ff98b0;
+}
+#card {
+  padding: 10px 17px 14px;
+  height: 305px;
+  -webkit-app-region: drag;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 4px;
+}
+header,
+.record,
+.clock,
+.actions,
+footer {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+header {
+  font-size: 10px;
+  letter-spacing: 0.16em;
+  color: #fffc;
+  gap: 1px;
+  margin: 0 -5px;
+}
+header span {
+  flex: 1;
+  margin-left: 6px;
+}
+.info {
+  flex: 1;
+  min-width: 0;
+}
+strong,
+small,
+em,
+#line {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+strong {
+  font-size: 16px;
+  font-weight: 650;
+}
+small {
+  font-size: 13px;
+  opacity: 0.73;
+  margin-top: 4px;
+}
+em {
+  margin-top: 4px;
+  font: 500 10px -apple-system;
+  opacity: 0.6;
+}
+#cover {
+  width: 74px;
+  height: 74px;
+  overflow: hidden;
+  background: #ffffff16;
+  padding: 0;
+  box-shadow: 0 6px 15px #0002;
+}
+#cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  grid-area: 1/1;
+}
+#cover svg {
+  grid-area: 1/1;
+}
+.clock,
+footer {
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  color: #fffb;
+}
+input {
+  height: 4px;
+  flex: 1;
+  min-width: 0;
+}
+.actions {
+  justify-content: space-between;
+}
+.actions [data-op='toggle'] {
+  width: 43px;
+  height: 43px;
+  color: #22232a;
+  background: white;
+  border-radius: 50%;
+}
+.actions [data-op='previous'],
+.actions [data-op='next'],
+.actions [data-op='toggle'] {
+  fill: currentColor;
+}
+#extra {
+  height: 146px;
+  overflow: auto;
+  background: #08091342;
+  padding: 9px 13px;
+  scrollbar-width: none;
+}
+#extra button {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  width: 100%;
+  text-align: left;
+  padding: 8px;
+}
+#extra label {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px;
+}
+#extra .selected {
+  background: #ffffff21;
+}
+#extra .styles {
+  display: flex;
+  justify-content: space-between;
+}
+#extra .styles button {
+  text-align: center;
+  padding: 8px 1px;
+}
+[role='status'] {
+  position: absolute;
+  bottom: 5px;
+  left: 10px;
+  right: 10px;
+  text-align: center;
+  padding: 6px;
+  background: #12121bee;
+  border-radius: 12px;
+}
+#card #line {
+  text-align: center;
+  font-weight: 550;
+  min-height: 19px;
+  color: #ffffffe6;
+}
+[data-layout='verse'] #card {
+  height: 238px;
+}
+[data-layout='verse'] #card #line {
+  text-align: left;
+  font-size: 18px;
+  min-height: 27px;
+}
+[data-layout='verse'] #cover {
+  width: 49px;
+  height: 49px;
+}
+[data-layout='verse'] :is(footer, em),
+[data-layout='cover'] :is(footer, em, #line) {
+  display: none;
+}
+[data-layout='cover'] #card {
+  height: 394px;
+}
+[data-layout='cover'] #cover {
+  width: 195px;
+  height: 195px;
+  grid-column: span 2;
+  margin: 0 auto 3px;
+  border-radius: 13px;
+}
+[data-layout='cover'] .record {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+[data-layout='bar'] #card {
+  height: 78px;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  padding: 8px 12px;
+  position: relative;
+}
+[data-layout='bar']
+  :is(
+    footer,
+    em,
+    .clock,
+    #line,
+    [data-op='like'],
+    [data-op='queue'],
+    [data-op='device'],
+    header span,
+    header [data-op='lyrics']
+  ) {
+  display: none;
+}
+[data-layout='bar'] #cover {
+  width: 52px;
+  height: 52px;
+}
+[data-layout='bar'] .actions {
+  gap: 3px;
+}
+[data-layout='bar'] header {
+  position: absolute;
+  left: 59px;
+  top: 18px;
+  background: #1a1827fa;
+  border-radius: 8px;
+  padding: 4px;
+  visibility: hidden;
+  z-index: 2;
+}
+[data-layout='bar'] .record {
+  padding-right: 4px;
+}
+[data-layout='bar']:is(:hover, :focus-within) header {
+  visibility: visible;
+}
+[data-layout='bar']:is(:hover, :focus-within) .info {
+  opacity: 0;
+}
+body.pinned:not(:hover):not(:focus-within):not([data-layout='bar']) :is(header, footer) {
+  opacity: 0.5;
+}
+body.pinned:not(:hover):not(:focus-within):not([data-layout='bar']) .actions {
+  opacity: 0.82;
+}
+body.pinned[data-layout='cover']:not(:hover):not(:focus-within) header {
+  opacity: 0;
+}
+.actions :is([data-op='previous'], [data-op='next'], [data-op='toggle']) svg {
+  fill: currentColor;
+}
+#card .on svg {
+  fill: currentColor;
+}
+body.pinned:not([data-layout='bar']) :is(header, footer, .actions) {
+  transition: opacity 0.18s;
+}
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+  }
+}

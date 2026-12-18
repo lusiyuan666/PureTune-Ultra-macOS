@@ -39,6 +39,60 @@ internal static class AlbumBackdrops
         }
     }
 
+    // PureTune v1.1.0, using the Windows 1.2.31 floating-point grading path.
+    public static byte[]? Classic(byte[] input)
+    {
+        const int LegacySide = 160, LegacyOutput = 512, count = LegacySide * LegacySide;
+        if (input.Length != count*4) return null;
+        var pixels = ArrayPool<Vector3>.Shared.Rent(count);
+        var scratch = ArrayPool<Vector3>.Shared.Rent(count);
+        var bytes = new byte[LegacyOutput * LegacyOutput * 4];
+        try
+        {
+            for (int i=0; i<count; ++i) pixels[i] = new(input[4*i], input[4*i+1], input[4*i+2]);
+            for (int pass=0; pass<3; ++pass)
+            {
+                Pass(pixels, scratch, 12, LegacySide);
+                Pass(scratch, pixels, 12, LegacySide);
+            }
+
+            var weights = new Vector3(.114f,.587f,.299f);
+            double total = 0;
+            for (int i=0; i<count; i+=4) total += Vector3.Dot(pixels[i], weights);
+            float keep = 1 - Math.Clamp(.22f + (float)(total*4/(count*255))*.36f, .22f, .55f);
+            var floor = new Vector3(12,7,6);
+            const float scale = (LegacySide-1f)/(LegacyOutput-1);
+            static float Curve(float c) => MathF.Pow(Math.Clamp(c/255,0,1),1.15f)*255;
+            for (int y=0; y<LegacyOutput; ++y)
+            {
+                float sy = y*scale, dy = (y/(LegacyOutput-1f)-.5f)*1.38f;
+                int top = Math.Min((int)sy,LegacySide-2);
+                for (int x=0; x<LegacyOutput; ++x)
+                {
+                    float sx = x*scale, dx = (x/(LegacyOutput-1f)-.5f)*1.38f;
+                    int left = Math.Min((int)sx, LegacySide-2);
+                    int i = top*LegacySide + left;
+                    var a = Vector3.Lerp(pixels[i],pixels[i+1],sx-left);
+                    var b = Vector3.Lerp(pixels[i+LegacySide],pixels[i+LegacySide+1],sx-left);
+                    var c = Vector3.Lerp(a,b,sy-top);
+                    c = new(Curve(c.X), Curve(c.Y), Curve(c.Z));
+                    var gray = new Vector3(Vector3.Dot(c,weights));
+                    c = Vector3.Clamp(gray+(c-gray)*1.42f,Vector3.Zero,new Vector3(255));
+                    c = Vector3.Lerp(floor,c,keep*(1-.26f*Math.Min(1,dx*dx+dy*dy)));
+                    c = Vector3.Min(c + new Vector3(BackdropDither.Threshold(x,y)), new Vector3(255));
+                    int p = (y*LegacyOutput+x)*4;
+                    bytes[p]=(byte)c.X; bytes[p+1]=(byte)c.Y; bytes[p+2]=(byte)c.Z; bytes[p+3]=255;
+                }
+            }
+            return bytes;
+        }
+        finally
+        {
+            ArrayPool<Vector3>.Shared.Return(pixels);
+            ArrayPool<Vector3>.Shared.Return(scratch);
+        }
+    }
+
     private static void Blur(Vector3[] pixels, Vector3[] scratch, int radius)
     {
         for (int i=0; i<3; ++i)
@@ -49,18 +103,18 @@ internal static class AlbumBackdrops
     }
 
     // Sliding box filter. Transposing as we write lets both passes read contiguous rows.
-    private static void Pass(Vector3[] src, Vector3[] dest, int r)
+    private static void Pass(Vector3[] src, Vector3[] dest, int r, int size = Side)
     {
         float k = 1f / (2*r+1);
-        for (int y=0; y<Side; ++y)
+        for (int y=0; y<size; ++y)
         {
-            int row = y*Side;
+            int row = y*size;
             var sum = src[row]*(r+1);
             for (int x=1; x<=r; ++x) sum += src[row+x];
-            for (int x=0; x<Side; ++x)
+            for (int x=0; x<size; ++x)
             {
-                dest[x*Side+y] = sum*k;
-                sum += src[row+Math.Min(x+r+1,Side-1)] - src[row+Math.Max(x-r,0)];
+                dest[x*size+y] = sum*k;
+                sum += src[row+Math.Min(x+r+1,size-1)] - src[row+Math.Max(x-r,0)];
             }
         }
     }
@@ -111,9 +165,7 @@ internal static class AlbumBackdrops
                     int p=y*Output+x;
                     // A fixed, shared threshold for all channels avoids tinted noise
                     // and does not shimmer when changing songs or moving the window.
-                    uint hash=unchecked((uint)p*747796405u+2891336453u);
-                    hash=unchecked(((hash >> (int)((hash >> 28)+4))^hash)*277803737u);
-                    float d=(hash >> 16)*(1f/65536);
+                    float d=BackdropDither.Threshold(x,y);
                     var rgb=Vector3.Lerp(a,b,fy)*gain+bias+new Vector3(d);
                     bytes[4*p]=(byte)Math.Clamp(rgb.X,0,255);
                     bytes[4*p+1]=(byte)Math.Clamp(rgb.Y,0,255);

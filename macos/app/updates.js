@@ -52,7 +52,11 @@ function status() {
     case 'skipped':
       return '已跳过 v' + r.version + '，手动检查可再次查看'
     case 'downloading':
-      return '正在下载 ' + Math.floor((100 * state.bytes) / r.size) + '%'
+      return (
+        (state.delta ? '正在下载增量包 ' : '正在下载 ') +
+        Math.floor((100 * state.bytes) / (state.total || r.size)) +
+        '%'
+      )
     case 'verifying':
       return '正在核对安装包的 SHA-256…'
     case 'preparing':
@@ -69,7 +73,7 @@ function status() {
 }
 function progress(p) {
   p.hidden = !busy()
-  if (state.phase === 'downloading') p.value = state.bytes / state.release.size
+  if (state.phase === 'downloading') p.value = state.bytes / (state.total || state.release.size)
   else p.removeAttribute('value')
 }
 function paintTabs(root) {
@@ -96,13 +100,13 @@ function draw() {
   let detail = ''
   if (phase === 'downloading') {
     const { speed, bytes } = state
-    detail = mb(bytes) + ' / ' + mb(r.size)
+    detail = mb(bytes) + ' / ' + mb(state.total || r.size)
     if (speed)
       detail +=
         '　' +
         (speed >= 1048576 ? mb(speed) : Math.round(speed / 1024) + ' KB') +
         '/s　剩余约 ' +
-        Math.ceil((r.size - bytes) / speed) +
+        Math.ceil(((state.total || r.size) - bytes) / speed) +
         ' 秒'
   } else if (r && !busy())
     detail = state.mayInstall

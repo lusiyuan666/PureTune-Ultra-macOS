@@ -7,13 +7,13 @@ scratch="$(mktemp -d "${TMPDIR:-/tmp}/pt-cross.XXXXXXXX")"
 trap 'rm -rf "$scratch"' EXIT
 mkdir -p "$scratch/macos/bridge"
 ln -s "$PWD/../CloudLitePlayer" "$scratch/CloudLitePlayer"
-cp bridge/*.cs bridge/*.csproj bridge/packages.lock.json tests/ListeningChecks.cs tests/CrossChecks.cs tests/MacPlaylistChecks.cs "$scratch/macos/bridge/"
+cp bridge/*.cs bridge/*.csproj bridge/packages.lock.json tests/ListeningChecks.cs tests/BackgroundChecks.cs tests/CrossChecks.cs tests/MacPlaylistChecks.cs "$scratch/macos/bridge/"
 native="$(dirname "${CORE:-$PWD/.build/core/PureTuneCore}")"
 cd "$scratch/macos/bridge"
 sed -i '' '/^using var core = new Core();/,/^loop.Run();/d' Program.cs
 cat > ../entry.txt <<'CS'
 loop.BeginInvoke(async () => {
-    try { await ListeningChecks.Run(); await CrossChecks.Run(); await Core.CheckMixedLists(); }
+    try { await BackgroundChecks.Run(); await ListeningChecks.Run(); await CrossChecks.Run(); await Core.CheckMixedLists(); }
     catch (Exception error) { Console.Error.WriteLine(error); Environment.ExitCode = 1; }
     finally { loop.Finish(); }
 });

@@ -41,7 +41,7 @@ internal static partial class LocalMusicMetadataReader
             if (stream.Length < 12) return null;
             var result = Path.GetExtension(path).ToLowerInvariant() switch
             {
-                ".wav" => ReadWave(stream),
+                ".wav" => ReadWave(stream,picture),
                 ".flac" => ReadFlac(stream, picture),
                 ".m4a" or ".m4b" or ".mp4" => ReadMp4(stream, picture),
                 ".aif" or ".aiff" => ReadAiff(stream),
@@ -57,13 +57,14 @@ internal static partial class LocalMusicMetadataReader
         }
     }
 
-    private static LocalMusicMetadata ReadWave(FileStream stream)
+    private static LocalMusicMetadata ReadWave(FileStream stream,bool picture)
     {
         var header = ReadAt(stream, 0, 12);
         Require(Is(header, 0, "RIFF") && Is(header, 8, "WAVE"));
         long limit = 8L + U32(header, 4);
         Require(limit <= stream.Length && limit >= 12);
         var result = new LocalMusicMetadata();
+        long id3Offset=0,id3Size=0;
         long audioBytes = 0;
         uint byteRate = 0;
         for (long offset = 12; offset + 8 <= limit;)
@@ -79,10 +80,16 @@ internal static partial class LocalMusicMetadataReader
                 byteRate = U32(format, 8);
             }
             else if (Is(chunk, 0, "data")) audioBytes += size;
+            else if ((Is(chunk,0,"id3 ")||Is(chunk,0,"ID3 ")) && size is >=10 and <=MaxTagBytes)
+            {
+                id3Offset=start;
+                id3Size=size;
+            }
             else if (Is(chunk, 0, "LIST") && size is >= 4 and <= MaxCommentBytes)
                 ReadWaveInfo(ReadAt(stream, start, (int)size), result);
             offset = start + size + (size & 1);
         }
+        if(id3Offset>0)ReadId3(stream,result,picture,id3Offset,id3Size);
         Require(byteRate > 0 && audioBytes > 0);
         result.DurationMs = Milliseconds(audioBytes, byteRate);
         return result;
@@ -404,15 +411,15 @@ internal static partial class LocalMusicMetadataReader
         return new(version, layer, sampleRate, bitrate, samples, length, ((h >> 6) & 3) == 3, (h & 0x10000) == 0);
     }
 
-    private static long ReadId3(FileStream stream, LocalMusicMetadata result, bool picture)
+    private static long ReadId3(FileStream stream, LocalMusicMetadata result, bool picture,long origin=0,long available=long.MaxValue)
     {
-        var header = ReadAt(stream, 0, 10);
+        var header = ReadAt(stream, origin, 10);
         if (!Is(header, 0, "ID3")) return 0;
         Require(header[3] is >= 2 and <= 4);
         int size = SynchSafe(header.AsSpan(6, 4));
         long end = 10L + size + (header[3] == 4 && (header[5] & 0x10) != 0 ? 10 : 0);
-        Require(size <= MaxTagBytes && end <= stream.Length);
-        var tag = ReadAt(stream, 10, size);
+        Require(size <= MaxTagBytes && end <= available && end <= stream.Length-origin);
+        var tag = ReadAt(stream, origin+10, size);
         if ((header[5] & 0x80) != 0)
         {
             using var decoded = new MemoryStream();

@@ -495,3 +495,26 @@ dialog:has(#destPanel) {
     height: 29vh;
   }
 }
+
+.record {isolation:isolate;position:relative}
+.record::before{content:'';position:absolute;inset:0;z-index:-1;background:var(--record-art,none) center / cover;mask-image:linear-gradient(to right,#000,transparent 86%);filter:blur(34px);opacity:.18;pointer-events:none}
+#folded{height:0;position:sticky;top:0;z-index:4;visibility:hidden;opacity:0;transition:opacity .16s}
+#folded.show{visibility:visible;opacity:1}
+#folded header{height:51px;gap:10px;padding:6px 12px;border-radius:16px;color:var(--ink);background:var(--panel);box-shadow:0 2px 8px #0001}
+#folded strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+#folded :is(button,.tiny,small){flex:none}
+#folded [data-act=topRecord] svg{rotate:90deg}
+main.shortRows #rows .row{min-height:46px}
+main.shortRows #rows .tiny{width:32px;height:32px}
+main.hideArtist .row>:nth-child(3),main.hideAlbum .row>:nth-child(4){display:none}
+main:is(.hideArtist,.hideAlbum) .row{grid-template-columns:34px minmax(0,1.7fr) minmax(0,1fr) 92px 44px}
+main.hideArtist.hideAlbum .row{grid-template-columns:34px minmax(0,1fr) 92px 44px}
+.titles button{padding:0;min-height:23px;color:inherit;justify-self:center}
+.tracks-window .over.below{box-shadow:inset 0 -2px 0 var(--accent)}
+#batch{max-width:calc(100vw - 48px);overflow:auto}
+#batch button{flex:none}
+#batch span{white-space:nowrap}
+@media (prefers-reduced-motion:reduce){#folded{transition:none}}
+main:has(#folded.show){mask-image:linear-gradient(transparent 49px,#000 50px,#000 94%,#0005)}
+#folded.show header{backdrop-filter:blur(22px) saturate(125%);background:color-mix(in srgb,var(--panel) 84%,Canvas 16%)}
+@media (max-height:660px){main:has(#folded.show){mask-image:linear-gradient(transparent 44px,#000 45px,#000 94%,#0005)}}

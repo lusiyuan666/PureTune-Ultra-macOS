@@ -35,6 +35,11 @@ function filename(v) {
   version(v)
   return 'PureTune-Ultra-' + v + '-macOS-arm64.dmg'
 }
+function deltaName(from, to) {
+  version(from)
+  version(to)
+  return 'PureTune-Ultra-' + from + '-to-' + to + '-macOS-arm64.ptdelta'
+}
 function address(v) {
   return releases + '/download/v' + v + '/' + filename(v)
 }
@@ -66,7 +71,23 @@ function verifyEnvelope(text, channel, key = publicKey) {
     )
       invalid()
     version(m.version)
+    let delta = null
+    if (m.delta) {
+      const { from, sha256, size } = m.delta
+      if (
+        compare(from, m.version) >= 0 ||
+        typeof sha256 !== 'string' ||
+        !/^[a-f0-9]{64}$/.test(sha256) ||
+        !Number.isSafeInteger(size) ||
+        size <= 0 ||
+        size >= m.size ||
+        size > 32 * 1024 * 1024
+      )
+        invalid()
+      delta = { from, sha256, size }
+    }
     return {
+      ...(delta ? { delta } : {}),
       version: m.version,
       size: m.size,
       sha256: m.sha256,
@@ -95,9 +116,21 @@ async function request(url, opts = {}) {
   }
   invalid()
 }
+// Stable and beta manifests have independent fallbacks. Back off the
+// throttled endpoint only, leaving downloads and signature checks intact.
+const retryAfter = new Map()
 async function manifest(url, channel, signal) {
+  if (Date.now() < retryAfter.get(url)) throw Error('manifest cooling down')
   const response = await request(url, { signal: AbortSignal.any([signal, AbortSignal.timeout(9500)]) })
   if (!response.ok) {
+    if (response.status === 429 || response.status === 403) {
+      const raw = response.headers.get('retry-after')
+      const reset = Number(response.headers.get('x-ratelimit-reset')) * 1000
+      const now = Date.now()
+      const end = raw && /^\d+$/.test(raw) ? now + Number(raw) * 1000 : Date.parse(raw || '')
+      const until = end > now ? end : reset > now ? reset : response.status === 429 ? now + 60000 : now
+      retryAfter.set(url, Math.min(until, now + 86400000))
+    }
     await response.body?.cancel()
     throw Error('manifest unavailable')
   }
@@ -147,7 +180,10 @@ async function digest(file, signal) {
   return hash.digest('hex')
 }
 async function download({ folder, release: r, signal, onProgress, get = request }) {
-  const file = path.join(folder, r.sha256 + '.dmg.part')
+  const file = path.join(folder, r.sha256 + (r.from ? '.delta.part' : '.dmg.part'))
+  const url = r.from
+    ? releases + '/download/v' + r.version + '/' + deltaName(r.from, r.version)
+    : address(r.version)
   const stat = await fs.promises.lstat(file).catch((e) => {
     if (e.code !== 'ENOENT') throw e
   })
@@ -167,7 +203,7 @@ async function download({ folder, release: r, signal, onProgress, get = request 
     }
     renew()
     try {
-      const response = await get(address(r.version), {
+      const response = await get(url, {
         headers: { ...(offset ? { Range: 'bytes=' + offset + '-' } : {}), 'Accept-Encoding': 'identity' },
         signal: combined,
       })
@@ -224,6 +260,7 @@ async function download({ folder, release: r, signal, onProgress, get = request 
   return file
 }
 module.exports = {
+  deltaName,
   verifyEnvelope,
   compare,
   filename,

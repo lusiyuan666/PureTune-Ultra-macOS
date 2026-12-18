@@ -14,10 +14,11 @@
     <link rel="stylesheet" href="updates.css" />
     <link rel="stylesheet" href="library.css" />
     <link rel="stylesheet" href="skin.css" />
+    <link rel="stylesheet" href="comments.css" />
     <script type="module" src="ui.js"></script>
   </head>
   <body>
-    <div id="backdrop" aria-hidden="true"></div>
+    <div id="homeScene" aria-hidden="true"><div id="backdrop"></div></div>
     <div id="drag"></div>
     <div id="shell">
       <aside class="glass">
@@ -29,21 +30,22 @@
           <input id="query" type="search" autocomplete="off" aria-label="搜索音乐" placeholder="搜索" />
         </div>
         <div class="navscroll">
-          <nav id="nav"></nav>
+          <nav id="nav" aria-label="音乐导航"></nav>
           <div id="playlists"></div>
         </div>
         <footer id="account"></footer>
       </aside>
       <main tabindex="-1"></main>
-      <div id="player" class="glass"></div>
+      <div role="group" aria-label="播放控制" id="player" class="glass"></div>
       <button data-act="skins" class="shirt glass" title="外观与个性化" aria-label="外观与个性化"></button>
       <button data-act="settings" class="gear glass" title="设置 ⌘,"></button>
     </div>
     <section id="suggestions" class="glass" hidden></section>
     <div id="mask"></div>
     <section id="drawer" class="glass"></section>
-    <section id="immersive" inert>
+    <section aria-label="沉浸歌词" id="immersive" inert>
       <div id="ambient"></div>
+      <div id="aurora" aria-hidden="true"></div>
       <div id="lyricTools"></div>
       <div class="focus">
         <div id="left">
@@ -52,12 +54,12 @@
           <div id="lyricQueue"></div>
           <div id="transport"></div>
         </div>
-        <div id="rolling"><div id="lines"></div></div>
+        <div id="rolling" role="region" aria-label="歌词"><div id="lines"></div></div>
       </div>
       <div id="lingo"></div>
       <div id="spectrum" aria-hidden="true"></div>
     </section>
-    <div id="batch" class="glass" hidden></div>
+    <div id="batch" role="group" aria-label="批量操作" class="glass" hidden></div>
     <div id="popup" class="glass" hidden></div>
     <dialog></dialog>
     <div id="toast" role="status"></div>

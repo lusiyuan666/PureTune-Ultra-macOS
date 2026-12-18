@@ -1,4 +1,34 @@
-# PureTune Ultra Mac 修订 9 功能对照
+# PureTune Ultra Mac 功能对照
+
+## Mac 1.3.1 · 修订 16
+
+本轮对照 [Windows 1.2.25 到 1.2.31 的 51 个文件](https://github.com/lusiyuan666/PureTune-Ultra/compare/b1f79f1f6b4ad50af1b913a179ed4ef4aad0e837...ce1bd7c66fbdafdc5ee836fea9922682f9b03e5a)。Windows 端的打包脚本、NSIS、WPF 和系统媒体接口由 Mac 自己的镜像、更新助手、Electron 与 AppKit 实现对应行为。
+
+| Windows | Mac 对应行为 | 复核入口 |
+| --- | --- | --- |
+| 1.2.26 | 更新助手传递单次凭据，退出时记录进度、输出设备与实际播放状态。优先读取 GitHub 正式版签名清单，遵守限流并保留独立备用源。皮肤增加经典原版。 | upgrade-resume、update.test、skin |
+| 1.2.27 | 经典背景按 160 像素输入、三轮半径 12 模糊及 512 像素输出计算，浮点调色、暗角与中性抖色。背景层共用运动轨迹，暂停时保留相位。最近播放上移。 | skin、background、cross.sh |
+| 1.2.28 | NSWindow 遮挡通知、最小化与隐藏联动。保留字幕、后台计时和断点，回到前台对齐。静态且无律动、频谱时不计算 FFT。同一待播清单复用可见行。 | runtime、background、lists、long |
+| 1.2.29 | 两个平台只读评论、热门和最新分页、回复、点赞数、歌曲切换、过时请求取消与本地歌曲保护。收缩封面缓存，滚动条按交互显隐，窄窗口保留播放进度空间。 | comments、cross.sh、skin |
+| 1.2.30 | 游戏与后台省内存选项，收缩闲置列表和封面、检查托管堆增长。独立设置项避免重建整页。音质标记居中并保留实际播放详情。 | background、runtime、access、storage |
+| 1.2.31 | 媒体中心先更新曲目，按当前曲目更新后台缩略图与 Dock，空队列清除。拖动走原生窗口路径，显示器变化合并处理。后台回收错峰重试。临时预载只接受受信任的地址，超时和 I/O 失败回退流式播放。更新说明随时关闭，无群链接。 | background、cross.sh、quit、updates、update-rollback |
+
+后台预载采用 macOS 文件描述符语义。解码器打开文件后立即移除目录项，解码结束或取消后系统释放最后的引用。预取前预留交叉淡化时长。播放时避免强制压缩托管堆，独占输出期间不执行深度回收。
+
+## 1.3.0 本机候选版与 Windows 基线
+
+Windows 对照分支为 [PureTune-Ultra](https://github.com/lusiyuan666/PureTune-Ultra/tree/PureTune-Ultra)，本次复核提交为 [b1f79f1](https://github.com/lusiyuan666/PureTune-Ultra/commit/b1f79f1f6b4ad50af1b913a179ed4ef4aad0e837)。Mac 的后续版本号独立递增。以 `WINDOWS_REPO=/本机/Windows仓库 node scripts/check-windows.cjs --fetch` 核对提交，移除 `--fetch` 则只读已有远端跟踪分支。脚本列出差异及建议回归范围，功能验收仍需核对实现。
+
+| Mac 修订 | 本机新增或调整 | 可重复检查 |
+| --- | --- | --- |
+| 10 | 分场景刷新、核心重启恢复、全屏与封面缓存 | runtime、recovery、window-state、endurance |
+| 11 | 三种动效、间奏、显式角色与背景 | expressive、lyrics、long、immersive |
+| 12 | 输出路径、设备偏好、独占与采样率 | output、core.test |
+| 13 | 菜单栏和独立迷你播放器、⌘K、设置搜索 | mini、quick |
+| 14 | 定时、A-B、交叉淡化、均衡器、分轨、另存标签 | tools、crossfade、album-fade、dsp、tone、cue、tags |
+| 15 | 智能曲库、歌单布局、辅助功能、缓存、偏好备份与增量升级 | smart、headers、lists、cross、access、storage、patch、updates、update-rollback |
+
+[逐项说明](ROADMAP.md) 记录了仍需实际设备、证书和图形桌面才能完成的验证。
 
 ## 1.2.18 至 1.2.25
 

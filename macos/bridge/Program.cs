@@ -16,6 +16,11 @@ _ = Task.Run(() =>
     while (Console.ReadLine() is { } line)
     {
         if (line == "quit") break;
+        if (line.StartsWith("upgrade ", StringComparison.Ordinal) && Guid.TryParseExact(line[8..], "D", out var nonce))
+        {
+            loop.BeginInvoke(() => core.UpgradeExit = nonce);
+            break;
+        }
         loop.BeginInvoke(() => core.Handle(line));
     }
     loop.BeginInvoke(loop.Finish);
@@ -64,6 +69,7 @@ internal sealed partial class Core : IDisposable
         public string Text { get; set; } = "";
         public string From { get; set; } = "";
         public string To { get; set; } = "";
+        public bool Saver { get; set; } = true;
         public bool Flag { get; set; }
         public double Value { get; set; }
         public int Source { get; set; }

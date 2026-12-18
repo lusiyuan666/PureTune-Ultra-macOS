@@ -13,6 +13,7 @@ const {
   safeStorage,
   nativeTheme,
   globalShortcut,
+  powerMonitor,
 } = require('electron')
 const path = require('node:path'),
   fs = require('node:fs'),
@@ -20,7 +21,7 @@ const path = require('node:path'),
 const { spawn } = require('node:child_process')
 const { createInterface } = require('node:readline')
 
-const { artwork, releaseArtwork } = require('./artwork.cjs')
+const { artwork, releaseArtwork, smallCover, trimCache } = require('./artwork.cjs')
 const title = 'PureTune Ultra'
 app.setName(title)
 app.setPath(
@@ -31,6 +32,7 @@ const home = app.getPath('userData')
 const dir = path.join(home, 'Library')
 fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
 const resources = app.isPackaged ? process.resourcesPath : path.resolve(__dirname, '../.build')
+const maintain=require('./maintenance.cjs').maintenance(dir,app,session,require('./artwork.cjs'),dialog,rpc)
 const skinFiles = require('./skin-files.cjs').storage(dir)
 const media = require(path.join(resources, 'NowPlaying.node'))
 const keyFile = path.join(dir, 'session.key')
@@ -44,6 +46,8 @@ if (!app.requestSingleInstanceLock()) {
   app.quit()
   return
 }
+const { transitions, fit } = require('./window-state.cjs')
+let fullScreen, mini, menu, tint
 let main,
   overlay,
   tray,
@@ -55,12 +59,16 @@ let main,
   ready = false,
   files = [],
   lastLine = ''
+let upgradeExit, restoredUpgrade = false
 const updates = require('./update-manager.cjs').manager({
   home,
   current: require('../package.json').version,
   target: app.isPackaged ? path.resolve(process.execPath, '../../..') : null,
   notify: (data) => send('update', data),
-  quit: () => app.quit(),
+  quit: (nonce) => {
+    upgradeExit = nonce
+    app.quit()
+  },
 })
 const checkMode = app.commandLine.hasSwitch('check-account')
 let unlocked = false,
@@ -73,17 +81,90 @@ const send = (kind, data) => {
 const focus = () => {
   if (main) {
     if (main.isMinimized()) main.restore()
-    main.show()
+    showMain()
     main.focus()
   }
 }
+// Window occlusion notifications need not fire for a programmatic show or
+// close in another Space. Apply these transitions synchronously as well.
+function showMain() {
+  fullScreen?.reopen()
+  main.show()
+  hidden = false
+  minimized = main.isMinimized()
+  publishActivity()
+}
+function hideMain() {
+  main.hide()
+  hidden = true
+  publishActivity()
+}
+let occluded = false, occlusionTimer, trimTimer, backgroundSaver = true
+function checkOcclusion() {
+  if (!main || quitting || main.isDestroyed()) return
+  clearTimeout(occlusionTimer)
+  if (!media.obscured()) {
+    if (occluded) {
+      occluded = false
+      publishActivity()
+    }
+  } else if (!occluded && !hidden && !minimized) {
+    // Moving between Spaces and opening a sheet produce transient notifications.
+    occlusionTimer = setTimeout(() => {
+      if (!quitting && !hidden && !minimized && media.obscured()) {
+        occluded = true
+        publishActivity()
+      }
+    }, 1200)
+  }
+}
+function trimBackground() {
+  if (quitting || activity().visible) return
+  trimCache()
+  if (backgroundSaver) send('trimInactive')
+  rpc('backgroundTrim').then(delay => {
+    if (!quitting && !activity().visible && delay && backgroundSaver && !trimTimer)
+      trimTimer = setTimeout(() => { trimTimer = null; trimBackground() }, delay)
+  }).catch(() => {})
+}
+let minimized = false,
+  hidden = true,
+  locked = false,
+  sleeping = false
+function activity() {
+  const suspended = locked || sleeping
+  return {
+    mini: !!mini?.visible(),
+    suspended,
+    visible: !suspended && !hidden && !minimized && !occluded,
+    low: media.lowPower(),
+  }
+}
+function publishActivity() {
+  if (!main || main.isDestroyed() || quitting) return
+  const state = activity()
+  // Desktop captions still need the renderer's lyric timeline when the main
+  // window is closed. All other hidden windows can use Chromium throttling.
+  main.webContents.setBackgroundThrottling(!state.visible && ((!overlay && !state.mini) || state.suspended))
+  if (state.visible) {
+    clearTimeout(trimTimer)
+    trimTimer = null
+  } else if (!trimTimer) {
+    trimTimer = setTimeout(() => { trimTimer = null; trimBackground() }, 5000)
+  }
+  send('activity', state)
+}
 const command = (op) => {
+  if (op === 'occlusion') return checkOcclusion()
+  if (op === 'power') return publishActivity()
   if (op === 'play' || op === 'pause') {
     if (!latest || latest.playing === (op === 'play')) return
     op = 'toggle'
   }
-  if (['toggle', 'previous', 'next'].includes(op)) rpc(op).catch((e) => send('notice', e.message))
-  else {
+  if (['toggle', 'previous', 'next'].includes(op)) {
+    controlsRevision++
+    rpc(op).catch((e) => send('notice', e.message))
+  } else {
     focus()
     send('command', op)
   }
@@ -119,7 +200,7 @@ app.on('before-quit', (event) => {
   if (child && child.exitCode === null && child.stdin.writable) {
     event.preventDefault()
     child.once('exit', () => app.quit())
-    child.stdin.end('quit\n')
+    child.stdin.end(upgradeExit && !locked && !sleeping ? 'upgrade ' + upgradeExit + '\n' : 'quit\n')
     setTimeout(() => {
       child?.kill()
       app.quit()
@@ -141,7 +222,7 @@ function rpc(op, args = {}) {
     child.stdin.write(JSON.stringify({ id, op, args }) + '\n')
   })
 }
-function restoreAccount() {
+function restoreAccount(recovering = false) {
   if (unlocked || unlocking || !fs.existsSync(keyFile)) return
   unlocking = (async () => {
     try {
@@ -152,6 +233,8 @@ function restoreAccount() {
       unlocked = true
       send('accountRestored', true)
       if (
+        !recovering &&
+        !app.commandLine.hasSwitch('pt-upgrade') &&
         app.isPackaged &&
         app.getLoginItemSettings().wasOpenedAsHidden &&
         latest?.track &&
@@ -168,23 +251,99 @@ function restoreAccount() {
     unlocking = null
   })
 }
+// Keep only acknowledged, idempotent local preferences. Never replay a
+// request that may have mutated a remote playlist or sent listening history.
+const localSettings = new Map()
+let restarts = [],
+  controlsRevision = 0
+async function restartCore(snapshot, hadKey) {
+  const now = Date.now()
+  restarts = restarts.filter((n) => now - n < 60000)
+  if (!ready || restarts.length >= 2) {
+    send('notice', '播放服务无法稳定运行，请按 ⌘Q 后重新启动')
+    return
+  }
+  restarts.push(now)
+  const revision = controlsRevision
+  await new Promise((r) => setTimeout(r, 300 * restarts.length))
+  if (quitting) return
+  await connect()
+  const instance = child
+  if (hadKey) {
+    if (unlocking) await unlocking
+    if (quitting || instance !== child) return
+    restoreAccount(true)
+    await unlocking
+  }
+  if (instance !== child || quitting) return
+  for (const [op, args] of localSettings.values()) {
+    if (quitting || instance !== child) return
+    await rpc(op, args)
+  }
+  const init = await rpc('state')
+  const same = !!snapshot?.track && init.state.track?.key === snapshot.track.key
+  send('queue', init.queue)
+  const current = () => !quitting && instance === child && revision === controlsRevision
+  if (current() && same) {
+    await rpc('volume', { value: snapshot.volume })
+    if (current()) await rpc('seek', { value: snapshot.position })
+  }
+  // Only resume the previous shared route. A disconnected headset must
+  // never turn into automatic playback on a different speaker.
+  const routeOK =
+    same &&
+    !snapshot.exclusive &&
+    !init.state.exclusive &&
+    snapshot.device === init.state.device &&
+    (snapshot.device
+      ? (await rpc('outputDevices')).devices.some((d) => d.id === snapshot.device)
+      : snapshot.route > 0 && snapshot.route === init.outputRoute)
+  if (
+    current() &&
+    routeOK &&
+    snapshot.playing &&
+    !snapshot.resolving &&
+    (!hadKey || unlocked || snapshot.track.source === 2) &&
+    !sleeping &&
+    !locked
+  ) {
+    await rpc('toggle')
+  }
+  if (instance !== child || quitting) return
+  const { state } = await rpc('state')
+  nowPlaying(state)
+  send('state', state)
+  send('recovered', state.playing)
+}
 async function connect() {
   const args = ['--data-dir', dir]
   // A notarization or signing change may cause macOS to ask for approval.
   // Bring up the local player first so that a pending sheet cannot time out
   // UpdateHelper. No saved credentials are sent to the renderer.
   child = spawn(path.join(resources, 'core', 'PureTuneCore'), args, { stdio: ['pipe', 'pipe', 'inherit'] })
+  const instance = child
   child.stdin.on('error', () => {})
   child.on('error', (e) => send('notice', '播放服务启动失败，请检查安装包'))
   child.on('exit', () => {
+    if (instance !== child) return
     for (const { reject, timeout } of pending.values()) {
       clearTimeout(timeout)
       reject(Error('播放服务已关闭'))
     }
     pending.clear()
-    if (!quitting) send('notice', '播放服务意外退出，请按 ⌘Q 后重新启动')
+    if (quitting) return
+    const snapshot = latest,
+      hadKey = unlocked || !!unlocking
+    unlocked = false
+    if (snapshot) {
+      const paused = { ...snapshot, playing: false, resolving: false, active: false }
+      nowPlaying(paused)
+      send('state', paused)
+    }
+    restartCore(snapshot, hadKey).catch(() => send('notice', '播放服务恢复失败，请重新打开应用'))
   })
   createInterface({ input: child.stdout }).on('line', (line) => {
+    if (child !== instance || instance.exitCode !== null || instance.signalCode) return
     let msg
     try {
       msg = JSON.parse(line)
@@ -192,8 +351,15 @@ async function connect() {
       return
     }
     if (msg.kind) {
+      if (msg.kind === 'checkpoint') {
+        if (latest) latest.position = msg.data.position
+        return
+      }
       if (msg.kind === 'state') nowPlaying(msg.data)
-      if (msg.kind === 'time' && latest) latest.position = msg.data.position
+      if (msg.kind === 'time' && latest) {
+        latest.position = msg.data.position
+        mini?.time(msg.data)
+      }
       send(msg.kind, msg.data)
       return
     }
@@ -205,9 +371,13 @@ async function connect() {
     else request.resolve(msg.data)
   })
 }
+let coverEpoch = 0
 function nowPlaying(state, artworkChanged = false) {
-  if (latest?.track?.key !== state.track?.key || latest?.track?.cover !== state.track?.cover) {
+  const newCover = latest?.track?.key !== state.track?.key || latest?.track?.cover !== state.track?.cover
+  if (newCover) {
+    ++coverEpoch
     thumb = null
+    tint = null
     releaseArtwork()
   }
   const changed = latest?.track?.key !== state.track?.key || latest?.playing !== state.playing
@@ -220,7 +390,17 @@ function nowPlaying(state, artworkChanged = false) {
     Math.abs((latest?.position || 0) - state.position) > 0.15
   latest = state
   if (publish && (state.track || changed)) media.update(JSON.stringify({ ...state, art: thumb }))
-  if (changed) quickMenu()
+  if (newCover && !activity().visible && state.track?.cover) {
+    const epoch = coverEpoch
+    smallCover(state.track, rpc).then(image => {
+      if (image && epoch === coverEpoch && !thumb && !quitting) {
+        thumb = image
+        nowPlaying(latest,true)
+      }
+    }).catch(() => {})
+  }
+  if (changed || artworkChanged) quickMenu()
+  mini?.update()
 }
 function quickMenu() {
   const items = [
@@ -233,8 +413,9 @@ function quickMenu() {
     { type: 'separator' },
     { label: '桌面歌词', click: () => command('desktop') },
   ]
+  if (thumb) items[0].icon = nativeImage.createFromBuffer(Buffer.from(thumb,'base64')).resize({width:22,height:22})
   app.dock.setMenu(Menu.buildFromTemplate(items))
-  tray?.setContextMenu(Menu.buildFromTemplate([...items, { role: 'quit', label: '退出 ' + title }]))
+  menu = Menu.buildFromTemplate([...items, { role: 'quit', label: '退出 ' + title }])
 }
 function menus() {
   const hot = (label, accelerator, op) => ({ label, accelerator, click: () => command(op) })
@@ -286,11 +467,14 @@ function menus() {
       {
         label: '显示',
         submenu: [
+          hot('播放工具', 'Cmd+Shift+T', 'playTools'),
+          hot('快速搜索', 'Cmd+K', 'quickSearch'),
           hot('搜索', 'Cmd+F', 'search'),
           hot('显示或隐藏侧栏', 'Cmd+Shift+S', 'collapse'),
           hot('沉浸歌词', 'Cmd+Shift+L', 'lyrics'),
+          { label: '迷你播放器', accelerator: 'Cmd+Shift+M', click: () => openMini(true) },
           hot('桌面歌词', 'Cmd+Shift+D', 'desktop'),
-          { role: 'togglefullscreen', label: '切换全屏' },
+          { label: '切换全屏', accelerator: 'Control+Command+F', click: () => fullScreen.request() },
         ],
       },
       {
@@ -317,7 +501,7 @@ function menus() {
   app.setAboutPanelOptions({
     applicationName: title,
     applicationVersion: app.getVersion(),
-    version: '6',
+    version: String(require('../package.json').macRevision),
     copyright: '© 2026 i-han9 · Ultra by lusiyuan666',
     credits: 'PureTune · MIT\nBASS © Un4seen Developments Ltd.\nQRC © Jixun Wu · Lucide icons',
   })
@@ -340,6 +524,17 @@ function captionSettings() {
   if (!overlay || overlay.isDestroyed()) return
   overlay.setIgnoreMouseEvents(!!captionConfig.clickThrough, { forward: true })
   overlay.webContents.send('appearance', captionConfig)
+}
+function placeCaption() {
+  if (!overlay || overlay.isDestroyed()) return
+  const current = overlay.getBounds()
+  const small = captionConfig.style === 'immersive'
+  const next = fit(
+    { ...current, width: small ? 490 : 820, height: small ? 240 : 148 },
+    screen.getDisplayMatching(current).workArea,
+  )
+  if (Object.keys(next).some((k) => next[k] !== current[k])) overlay.setBounds(next)
+  overlayBounds = next
 }
 function desktop(flag) {
   if (!flag) {
@@ -376,7 +571,8 @@ function desktop(flag) {
     webPreferences: { ...prefs, preload: path.join(__dirname, 'caption.cjs') },
   })
   restrict(overlay)
-  overlay.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
+  publishActivity()
+  overlay.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true })
   const win = overlay
   win.on('move', () => {
     if (!win.isDestroyed()) overlayBounds = win.getBounds()
@@ -390,13 +586,16 @@ function desktop(flag) {
   win.on('closed', () => {
     if (overlay !== win) return
     overlay = null
+    publishActivity()
     send('overlay', false)
   })
   win.loadFile(path.join(__dirname, 'caption.html')).then(() => {
     if (overlay !== win || win.isDestroyed()) return
+    placeCaption()
     captionSettings()
     win.showInactive()
     overlay?.webContents.send('line', lastLine)
+    mini?.send('caption', lastLine.text)
   })
   return true
 }
@@ -419,7 +618,7 @@ async function checkAccount(source) {
   send('notice', text)
 }
 const allowed = new Set(
-  'lyricQuery restoreLists outputDevices setOutput searchArtists smartSource destinations openList otherLikes syncOrder suggest recent cloudRecent cancelRecent reporting skinCodec stats bio collect albumSaved fade chorus state local forget lyrics profile qr poll logout mine discover charts new daily radio cloud collection rank search list artist follow album likes heart create edit reorder select toggle previous next seek volume mode exclusive spectrum quality append soon move remove clear'.split(
+  'comments cancelComments lyricQuery smartLibrary restoreLists tone setTone crossfade playTools audioDetails matchRate rememberVolume outputDevices setOutput searchArtists smartSource destinations openList otherLikes syncOrder suggest recent cloudRecent cancelRecent reporting skinCodec stats bio collect albumSaved fade chorus state local forget lyrics profile qr poll logout mine discover charts new daily radio cloud collection rank search list artist follow album likes heart create edit reorder select toggle previous next seek volume mode exclusive spectrum quality append soon move remove clear'.split(
     ' ',
   ),
 )
@@ -430,6 +629,8 @@ ipcMain.handle('drop', (e, keys) => {
 })
 ipcMain.handle('invoke', async (e, op, a) => {
   if (e.sender !== main.webContents || e.senderFrame !== main.webContents.mainFrame) throw Error('未知窗口')
+  if (op === 'miniPlayer') return openMini(true)
+  if(op==='maintenance')return maintain(main,a)
   if (op === 'fontFamilies') return media.fontFamilies()
   if (op === 'skinFile') return skinFiles.choose(main, rpc, a)
   if (op === 'update') {
@@ -442,7 +643,18 @@ ipcMain.handle('invoke', async (e, op, a) => {
       fs.writeFileSync(path.join(home, 'Updates', 'ready-' + token), 'ok', { mode: 0o600 })
     }
     if (app.isPackaged) updates.start()
-    setImmediate(restoreAccount)
+    setImmediate(async () => {
+      restoreAccount()
+      if (!token || restoredUpgrade || controlsRevision || !latest?.track) return
+      restoredUpgrade = true
+      const t = latest.track
+      if (t.source !== 2 && fs.existsSync(keyFile)) {
+        await unlocking
+        if (!unlocked) return
+      }
+      if (!quitting && !locked && !sleeping && !controlsRevision && latest?.track?.key === t.key)
+        await rpc('resumeUpgrade',{text:token,key:t.key}).catch(() => {})
+    })
     return token ? 'updated' : app.commandLine.hasSwitch('pt-update-failed') ? 'rollback' : ''
   }
   if (op === 'ready') {
@@ -453,6 +665,7 @@ ipcMain.handle('invoke', async (e, op, a) => {
     if (
       app.isPackaged &&
       app.getLoginItemSettings().wasOpenedAsHidden &&
+      !app.commandLine.hasSwitch('pt-upgrade') &&
       (init.state.track?.source === 2 || !fs.existsSync(keyFile)) &&
       init.state.track &&
       !init.state.playing
@@ -465,6 +678,8 @@ ipcMain.handle('invoke', async (e, op, a) => {
       checkMode,
       startup: app.isPackaged && app.getLoginItemSettings().openAtLogin,
       desktop: !!overlay,
+      activity: activity(),
+      revision: require('../package.json').macRevision,
     }
   }
   if (op === 'caption') {
@@ -472,6 +687,7 @@ ipcMain.handle('invoke', async (e, op, a) => {
       ['text', 'before', 'after', 'title'].map((k) => [k, String(a[k] || '').slice(0, 500)]),
     )
     overlay?.webContents.send('line', lastLine)
+    mini?.send('caption', lastLine.text)
     return
   }
   if (op === 'desktop') {
@@ -488,8 +704,7 @@ ipcMain.handle('invoke', async (e, op, a) => {
       onMinimize: !!a.onMinimize,
       clickThrough: !!a.clickThrough,
     }
-    if (overlay && old !== captionConfig.style)
-      overlay.setSize(...(captionConfig.style === 'immersive' ? [490, 240] : [820, 148]))
+    if (overlay && old !== captionConfig.style) placeCaption()
     captionSettings()
     return
   }
@@ -510,7 +725,7 @@ ipcMain.handle('invoke', async (e, op, a) => {
   }
   if (op === 'clearCache') {
     await session.defaultSession.clearCache()
-    releaseArtwork()
+    releaseArtwork(true)
     return true
   }
   if (op === 'shortcuts') {
@@ -544,11 +759,19 @@ ipcMain.handle('invoke', async (e, op, a) => {
     activeShortcuts = next
     return true
   }
+  if (op === 'spectrum') {
+    backgroundSaver = a.saver !== false
+    if (!activity().visible && !trimTimer) publishActivity()
+  }
   if (op === 'artwork') {
     const t = latest?.track
+    const epoch = coverEpoch
     const result = await artwork(t, a, rpc)
+    if (epoch !== coverEpoch) return null
     if (!result || latest?.track?.key !== t.key || latest.track.cover !== t.cover) return null
     thumb = result.thumb
+    const c = result.palette?.primary
+    tint = c ? 'rgb(' + c.r + ' ' + c.g + ' ' + c.b + ')' : null
     nowPlaying(latest, true)
     return {
       palette: result.palette,
@@ -559,7 +782,7 @@ ipcMain.handle('invoke', async (e, op, a) => {
     }
   }
   if (op === 'fullscreen') {
-    main.setFullScreen(a.flag ?? !main.isFullScreen())
+    fullScreen.request(typeof a.flag === 'boolean' ? a.flag : undefined)
     return
   }
   if (op === 'theme') {
@@ -575,6 +798,23 @@ ipcMain.handle('invoke', async (e, op, a) => {
     const file = await rpc('reveal', a)
     if (file) shell.showItemInFolder(file)
     return
+  }
+  if (op === 'tagCopy') {
+    const file=await rpc('reveal',{key:a.key})
+    const ext=path.extname(file)
+    const result=await dialog.showSaveDialog(main,{title:'保存带标签的音频副本',defaultPath:path.join(path.dirname(file),path.basename(file,ext)+' · 已编辑'+ext),filters:[{name:'音频副本',extensions:[ext.slice(1)]}]})
+    if(result.canceled||!result.filePath)return null
+    if(fs.existsSync(result.filePath))throw Error('请使用新的文件名，避免覆盖原文件')
+    const ok=await rpc('tagCopy',{key:a.key,keys:a.keys,to:result.filePath})
+    if(!ok)throw Error('副本已保存，但未加入曲库，请检查文件格式')
+    return true
+  }
+  if (op === 'cue') {
+    const res=await dialog.showOpenDialog(main,{title:'选择 CUE 分轨表',properties:['openFile'],filters:[{name:'CUE',extensions:['cue']}]})
+    if(res.canceled || !res.filePaths.length)return null
+    const file=fs.realpathSync(res.filePaths[0])
+    if(!fs.statSync(file).isFile())throw Error('请选择 CUE 文件')
+    return rpc('cue',{text:file})
   }
   if (op === 'files' || op === 'folder') {
     const res = await dialog.showOpenDialog(main, {
@@ -653,9 +893,37 @@ ipcMain.handle('invoke', async (e, op, a) => {
     }
     return value
   }
-  if (allowed.has(op)) return rpc(op, a)
+  if (allowed.has(op)) {
+    if (
+      [
+        'select',
+        'exclusive',
+        'setOutput',
+        'toggle',
+        'seek',
+        'next',
+        'previous',
+        'volume',
+        'clear',
+        'remove',
+      ].includes(op)
+    )
+      controlsRevision++
+    const result = await rpc(op, a)
+    if (op === 'heart' && latest?.track?.key === a.key) {
+      latest.track.liked = !!result
+      mini?.update()
+    }
+    if (['fade', 'smartSource', 'spectrum', 'reporting'].includes(op))
+      localSettings.set(op + (op === 'reporting' ? a.source : ''), [op, a])
+    return result
+  }
   throw Error('不支持的操作')
 })
+function openMini(floating = false) {
+  if (!tray || !mini) return
+  return mini.open(tray.getBounds(), floating).catch(() => send('notice', '迷你播放器暂不可用'))
+}
 app.whenReady().then(async () => {
   session.defaultSession.setPermissionRequestHandler((wc, perm, cb) => cb(false))
   session.defaultSession.setPermissionCheckHandler(() => false)
@@ -690,15 +958,67 @@ app.whenReady().then(async () => {
     webPreferences: { ...prefs, backgroundThrottling: false, preload: path.join(__dirname, 'preload.cjs') },
   })
   restrict(main)
+  fullScreen = transitions(main, send, hideMain)
+  let layoutTimer
+  function updateDisplays() {
+    clearTimeout(layoutTimer)
+    layoutTimer = setTimeout(() => {
+      if (quitting) return
+      if (!main.isDestroyed() && !fullScreen.busy && !main.isFullScreen() && !main.isMinimized()) {
+        const b = main.getBounds()
+        const area = screen.getDisplayMatching(b).workArea
+        if (
+          b.y < area.y ||
+          b.y > area.y + area.height - 40 ||
+          b.x + b.width < area.x + 90 ||
+          b.x > area.x + area.width - 90
+        )
+          main.setBounds(fit(b, area))
+      }
+      placeCaption()
+      mini?.place()
+      send('display')
+    }, 200)
+  }
+  for (const event of ['display-metrics-changed', 'display-added', 'display-removed'])
+    screen.on(event, updateDisplays)
+  powerMonitor.on('resume', updateDisplays)
   main.on('close', (e) => {
     if (quitting) return
     e.preventDefault()
-    if (main.isFullScreen()) {
-      main.once('leave-full-screen', () => main.hide())
-      main.setFullScreen(false)
-    } else main.hide()
+    fullScreen.close()
+  })
+  main.on('show', () => {
+    hidden = false
+    occluded = false
+    checkOcclusion()
+    publishActivity()
+  })
+  main.on('hide', () => {
+    hidden = true
+    publishActivity()
+  })
+  powerMonitor.on('lock-screen', () => {
+    locked = true
+    publishActivity()
+  })
+  powerMonitor.on('unlock-screen', () => {
+    locked = false
+    publishActivity()
+  })
+  powerMonitor.on('suspend', () => {
+    sleeping = true
+    publishActivity()
+  })
+  powerMonitor.on('resume', () => {
+    sleeping = false
+    rpc('playTools', { text: 'wake' }).catch(() => {})
+    publishActivity()
   })
   main.on('minimize', () => {
+    minimized = true
+    media.updateTile()
+    publishActivity()
     if (!overlay && captionConfig.onMinimize) {
       automaticOverlay = true
       desktop(true)
@@ -706,17 +1026,21 @@ app.whenReady().then(async () => {
     }
   })
   main.on('restore', () => {
+    minimized = false
+    occluded = false
+    media.updateTile()
+    checkOcclusion()
+    publishActivity()
     if (automaticOverlay) {
       automaticOverlay = false
       desktop(false)
     }
   })
-  main.on('enter-full-screen', () => send('fullscreen', true))
-  main.on('leave-full-screen', () => send('fullscreen', false))
   main.on('ready-to-show', () => {
-    if (!app.isPackaged || !app.getLoginItemSettings().wasOpenedAsHidden) main.show()
+    if (!app.isPackaged || !app.getLoginItemSettings().wasOpenedAsHidden) showMain()
   })
   await connect()
+  media.watchWindow(main.getNativeWindowHandle())
   media.listen(command)
   menus()
   const trayIcon = nativeImage
@@ -725,6 +1049,26 @@ app.whenReady().then(async () => {
   trayIcon.setTemplateImage(true)
   tray = new Tray(trayIcon)
   tray.setToolTip(title)
+  mini = require('./mini-window.cjs').miniPlayer({
+    dir,
+    prefs,
+    restrict,
+    rpc,
+    activity: publishActivity,
+    latest: () => ({ ...latest, thumb, tint, line: lastLine?.text }),
+    controls: () => {
+      controlsRevision++
+    },
+    showLyrics: () => {
+      focus()
+      send('command', 'openLyrics')
+    },
+    like: () => {
+      if (latest?.track) send('command', 'heart:' + latest.track.key)
+    },
+  })
+  tray.on('click', () => openMini())
+  tray.on('right-click', () => tray.popUpContextMenu(menu))
   quickMenu()
   main.loadFile(path.join(__dirname, 'index.html'))
 })

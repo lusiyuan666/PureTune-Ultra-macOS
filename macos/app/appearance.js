@@ -81,7 +81,9 @@ export function profile(cfg) {
     ...p,
     Motion: cfg.motion,
     Glass: glass[+cfg.glass] || 'Standard',
-    LyricsBackdrop: cfg.backdrop === 'color' ? 'DominantBlur' : 'CinematicCover',
+    LyricsBackdrop:
+      { color: 'DominantBlur', classic: 'Classic', solid: 'Solid', art: 'Artwork' }[cfg.backdrop] ||
+      'CinematicCover',
   }
 }
 export function quickChange(cfg, k) {
@@ -95,9 +97,13 @@ export function quickChange(cfg, k) {
   if (k === 'glass') p.Glass = glass[+cfg.glass]
   if (k === 'motion') p.Motion = cfg.motion
   if (k === 'backdrop')
-    p.LyricsBackdrop = { color: 'DominantBlur', cover: 'CinematicCover', art: 'Artwork', solid: 'Solid' }[
-      cfg.backdrop
-    ]
+    p.LyricsBackdrop = {
+      classic: 'Classic',
+      color: 'DominantBlur',
+      cover: 'CinematicCover',
+      art: 'Artwork',
+      solid: 'Solid',
+    }[cfg.backdrop]
 }
 export function asConfig(cfg, p, wallpaper) {
   return {
@@ -107,9 +113,13 @@ export function asConfig(cfg, p, wallpaper) {
     theme: p.Mode.toLowerCase(),
     glass: glass.indexOf(p.Glass),
     motion: p.Motion,
-    backdrop: { CinematicCover: 'cover', DominantBlur: 'color', Artwork: 'art', Solid: 'solid' }[
-      p.LyricsBackdrop
-    ],
+    backdrop: {
+      Classic: 'classic',
+      CinematicCover: 'cover',
+      DominantBlur: 'color',
+      Artwork: 'art',
+      Solid: 'solid',
+    }[p.LyricsBackdrop],
     wallpaper,
   }
 }

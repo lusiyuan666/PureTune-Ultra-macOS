@@ -1,3 +1,4 @@
+import {summary} from './list-layout.js'
 import { $, btn, esc, modal, rpc, art, icon, toast } from './ui-kit.js'
 import { cfg, ctx, mark, setState } from './player.js'
 
@@ -126,7 +127,7 @@ export function recordHeader(page, songs, actions, extra) {
     (author ? '<strong title="' + esc(author) + '">' + esc(author) + '</strong>' : '') +
     '<span>' +
     songs.length +
-    ' 首</span>' +
+    ' 首</span>' + summary(songs) +
     (detail ? '<span>' + esc(detail) + '</span>' : '')
   const cover = list.cover || (album ? songs[0]?.cover : '')
   return (

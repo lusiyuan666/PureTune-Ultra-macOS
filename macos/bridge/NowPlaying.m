@@ -5,6 +5,53 @@
 // Commands arrive on arbitrary MediaPlayer threads, never call V8 there.
 static napi_threadsafe_function commands;
 static NSMutableArray *bindings;
+static id powerToken, visibilityToken;
+static __weak NSWindow *playerWindow;
+static NSImage *lastImage;
+static NSString *lastCover;
+static MPMediaItemArtwork *lastArtwork;
+
+// The handle comes only from BrowserWindow.getNativeWindowHandle in main.
+static napi_value watchWindow(napi_env env, napi_callback_info info) {
+    size_t n = 1, length = 0;
+    napi_value handle;
+    void *data = NULL;
+    napi_get_cb_info(env, info, &n, &handle, NULL, NULL);
+    if (napi_get_buffer_info(env, handle, &data, &length) == napi_ok && length == sizeof(void *)) {
+        NSView *view = (__bridge NSView *)(*(void **)data);
+        playerWindow = view.window;
+    }
+    return NULL;
+}
+static napi_value obscured(napi_env env, napi_callback_info info) {
+    napi_value result;
+    NSWindow *window = playerWindow;
+    napi_get_boolean(env, window && !(window.occlusionState & NSWindowOcclusionStateVisible), &result);
+    return result;
+}
+static void refreshTile(void) {
+    NSWindow *window = playerWindow;
+    if (!window) return;
+    NSDockTile *tile = window.dockTile;
+    if (window.miniaturized && lastImage) {
+        NSImageView *view = [[NSImageView alloc] initWithFrame:(NSRect){NSZeroPoint,tile.size}];
+        view.imageScaling = NSImageScaleProportionallyUpOrDown;
+        view.image = lastImage;
+        tile.contentView = view;
+    } else if ([tile.contentView isKindOfClass:NSImageView.class]) {
+        tile.contentView = nil;
+    } else return;
+    [tile display];
+}
+static napi_value updateTile(napi_env env, napi_callback_info info) {
+    refreshTile();
+    return NULL;
+}
+static napi_value lowPower(napi_env env, napi_callback_info info) {
+    napi_value enabled;
+    napi_get_boolean(env, NSProcessInfo.processInfo.isLowPowerModeEnabled, &enabled);
+    return enabled;
+}
 static void sendCommand(napi_env env, napi_value fn, void *ctx, void *data) {
     if (!env) return;
     napi_value action, receiver;
@@ -24,6 +71,10 @@ static void bindCommand(MPRemoteCommand *cmd, const char *name) {
 static void cleanup(void *ctx) {
     for (NSArray *pair in bindings) [(MPRemoteCommand *)pair[0] removeTarget:pair[1]];
     bindings = nil;
+    if (powerToken) [NSNotificationCenter.defaultCenter removeObserver:powerToken];
+    if (visibilityToken) [NSNotificationCenter.defaultCenter removeObserver:visibilityToken];
+    visibilityToken = nil;
+    powerToken = nil;
     if (commands) napi_release_threadsafe_function(commands,napi_tsfn_abort);
     commands = NULL;
 }
@@ -35,6 +86,16 @@ static napi_value listenMedia(napi_env env, napi_callback_info info) {
     napi_create_threadsafe_function(env,fn,NULL,label,16,1,NULL,NULL,NULL,sendCommand,&commands);
     napi_unref_threadsafe_function(env,commands);
     bindings = [NSMutableArray new];
+    powerToken = [NSNotificationCenter.defaultCenter
+        addObserverForName:NSProcessInfoPowerStateDidChangeNotification object:nil
+        queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+            if (commands) napi_call_threadsafe_function(commands, (void *)"power", napi_tsfn_nonblocking);
+        }];
+    visibilityToken = [NSNotificationCenter.defaultCenter
+        addObserverForName:NSWindowDidChangeOcclusionStateNotification object:playerWindow
+        queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+            if (commands) napi_call_threadsafe_function(commands, (void *)"occlusion", napi_tsfn_nonblocking);
+        }];
     MPRemoteCommandCenter *c = MPRemoteCommandCenter.sharedCommandCenter;
     bindCommand(c.playCommand,"play");
     bindCommand(c.pauseCommand,"pause");
@@ -57,6 +118,10 @@ static napi_value update(napi_env env, napi_callback_info info) {
         MPNowPlayingInfoCenter *center = MPNowPlayingInfoCenter.defaultCenter;
         NSDictionary *track = s[@"track"];
         if (![track isKindOfClass:NSDictionary.class]) {
+            lastImage = nil;
+            lastCover = nil;
+            lastArtwork = nil;
+            refreshTile();
             center.nowPlayingInfo = nil;
             center.playbackState = MPNowPlayingPlaybackStateStopped;
             return NULL;
@@ -66,10 +131,15 @@ static napi_value update(napi_env env, napi_callback_info info) {
             MPMediaItemPropertyArtist:track[@"artists"], MPMediaItemPropertyAlbumTitle:track[@"album"],
             MPMediaItemPropertyPlaybackDuration:s[@"duration"], MPNowPlayingInfoPropertyElapsedPlaybackTime:s[@"position"],
             MPNowPlayingInfoPropertyPlaybackRate:playing ? @1 : @0 } mutableCopy];
-        if ([s[@"art"] isKindOfClass:NSString.class]) {
-            NSImage *image = [[NSImage alloc] initWithData:[[NSData alloc] initWithBase64EncodedString:s[@"art"] options:0]];
-            if (image) now[MPMediaItemPropertyArtwork] = [[MPMediaItemArtwork alloc] initWithBoundsSize:image.size requestHandler:^NSImage *(CGSize size) {return image;}];
+        NSString *cover = [s[@"art"] isKindOfClass:NSString.class] ? s[@"art"] : nil;
+        if (lastCover != cover && ![lastCover isEqualToString:cover]) {
+            lastCover = cover;
+            NSImage *image = cover ? [[NSImage alloc] initWithData:[[NSData alloc] initWithBase64EncodedString:cover options:0]] : nil;
+            lastImage = image;
+            lastArtwork = image ? [[MPMediaItemArtwork alloc] initWithBoundsSize:image.size requestHandler:^NSImage *(CGSize size) {return image;}] : nil;
+            refreshTile();
         }
+        if (lastArtwork) now[MPMediaItemPropertyArtwork] = lastArtwork;
         center.nowPlayingInfo = now;
         center.playbackState = playing ? MPNowPlayingPlaybackStatePlaying : MPNowPlayingPlaybackStatePaused;
     }
@@ -88,6 +158,14 @@ static napi_value fontFamilies(napi_env env, napi_callback_info info) {
 }
 NAPI_MODULE_INIT() {
     napi_value fn;
+    napi_create_function(env,NULL,0,watchWindow,NULL,&fn);
+    napi_set_named_property(env,exports,"watchWindow",fn);
+    napi_create_function(env,NULL,0,obscured,NULL,&fn);
+    napi_set_named_property(env,exports,"obscured",fn);
+    napi_create_function(env,NULL,0,updateTile,NULL,&fn);
+    napi_set_named_property(env,exports,"updateTile",fn);
+    napi_create_function(env,NULL,0,lowPower,NULL,&fn);
+    napi_set_named_property(env,exports,"lowPower",fn);
     napi_create_function(env,NULL,0,listenMedia,NULL,&fn);
     napi_set_named_property(env,exports,"listen",fn);
     napi_create_function(env,NULL,0,update,NULL,&fn);

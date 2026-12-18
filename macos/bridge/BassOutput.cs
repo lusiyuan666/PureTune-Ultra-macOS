@@ -16,7 +16,31 @@ internal sealed class BassOutput
     [DllImport("ptoutput")] private static extern void PTBands(nint unit, [Out] float[] bands);
     [DllImport("ptoutput")] private static extern float PTOutputLevel(nint unit);
     [DllImport("ptoutput")] private static extern void PTOutputClose(nint unit);
+    [DllImport("ptoutput")] static extern int PTSetTone(nint output,int hz, [In] int[] gains,int level);
     private Timer? monitor;
+    internal sealed record Tone(bool Enabled,bool Level,int[] Gains);
+    internal Dictionary<string,Tone> Profiles {get;}=new();
+    internal Tone CurrentTone => Profiles.GetValueOrDefault(SelectedId,new(false,false,new int[10]));
+    internal void SetTone(Tone tone)
+    {
+        if (tone.Gains is not {Length:10} || tone.Gains.Any(n=>n is <-12 or >12))
+            throw new ArgumentException("Invalid tone curve");
+        Profiles[SelectedId]=tone;
+        UpdateTone();
+    }
+    void UpdateTone()
+    {
+        if (stream==0 || configuredRate==0) return;
+        Tone p=CurrentTone;
+        int[] gains=p.Enabled?p.Gains:new int[10];
+        // Retry on the control thread only if the real-time callback is
+        // currently copying the previous message.
+        for(int i=0;i<4;++i)
+        {
+            if(PTSetTone(stream,configuredRate,gains,p.Level?1:0)!=0)return;
+            Thread.Sleep(1);
+        }
+    }
     private volatile int heldOutput;
     private long releasedAt;
     public int Generation => generation;
@@ -25,8 +49,31 @@ internal sealed class BassOutput
     public bool IsOpen => running;
     public int SampleRate { get; private set; }
     public int ExclusiveFormat => -1;
-    // Preserve system sample rate even in hog mode. BASSmix resamples when needed.
-    public static bool Accepts(int rate) => false;
+    [DllImport("ptoutput")] internal static extern int PTTransport(int device);
+    [DllImport("ptoutput")] internal static extern int PTCanSetRate(int device, int hz);
+    [DllImport("ptoutput")] static extern int PTRequestRate(int device, int hz);
+    internal int Device => running ? configuredDevice : Resolve(SelectedId);
+    internal bool MatchRate { get; set; }
+    int restoreRate, requestedRate;
+    internal bool ChangedRate => restoreRate > 0;
+    public static bool Accepts(int rate) => rate is >=8000 and <=768000;
+    internal bool Supports(int rate) => MatchRate && SelectedId.Length != 0 && Accepts(rate)
+        && PTCanSetRate(Resolve(SelectedId), rate) != 0;
+    internal static string Transport(int id) => PTTransport(id) switch
+    {
+        1 => "内置", 2 => "USB", 3 => "雷雳", 4 => "蓝牙", 5 => "AirPlay",
+        6 => "虚拟设备", 7 => "HDMI", _ => "其他设备"
+    };
+    static bool RequestRate(int id, int hz)
+    {
+        if (Owner(id) != Environment.ProcessId || PTRequestRate(id,hz)==0) return false;
+        for (int i=0;i<50;i++)
+        {
+            if (PTOutputRate(id)==hz) return true;
+            Thread.Sleep(10);
+        }
+        return PTOutputRate(id)==hz;
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     private struct Property(uint key)
@@ -60,6 +107,11 @@ internal sealed class BassOutput
     private bool ReleaseHog()
     {
         if (heldOutput == 0) return true;
+        // Do not undo a later external change or touch a different device.
+        if (restoreRate > 0 && Owner(heldOutput)==Environment.ProcessId &&
+            PTOutputRate(heldOutput)==requestedRate && !RequestRate(heldOutput,restoreRate))
+            DiagnosticLogger.Warn("CoreAudio", "Restore of previous nominal rate failed");
+        restoreRate = requestedRate = 0;
         if (Owner(heldOutput) == Environment.ProcessId && !SetHog(heldOutput, false)) return false;
         releasedAt = Environment.TickCount64;
         heldOutput = 0;
@@ -96,6 +148,8 @@ internal sealed class BassOutput
         catch (IOException) { return 0; }
     }
     internal bool SelectedUnavailable => SelectedId.Length != 0 && Resolve(SelectedId)==0;
+    internal bool RouteLost => SelectedUnavailable || (running && (Read(configuredDevice,0x6c69766e,0)==0 ||
+        (heldOutput == 0 && SelectedId.Length==0 && DefaultOutput!=configuredDevice)));
     public bool TryGetFreeEndpoint(out int id, out string error)
     {
         id = Resolve(SelectedId);
@@ -128,8 +182,23 @@ internal sealed class BassOutput
         }
         else if (!ReleaseHog()) { error = "无法释放独占设备"; return false; }
         int rate = PTOutputRate(id);
+        if (exclusive && rate > 0 && sourceRate != rate && Supports(sourceRate) && PTCanSetRate(id, rate) != 0)
+        {
+            DestroyUnit();
+            if (Resolve(SelectedId)!=id || !SetHog(id,true)) { error="系统未授予独占权限，保留原采样率"; return false; }
+            heldOutput=id;
+            restoreRate=rate;
+            requestedRate=sourceRate;
+            if (!RequestRate(id,sourceRate))
+            {
+                Close();
+                error="设备未确认目标采样率";
+                return false;
+            }
+            rate=sourceRate;
+        }
         int mixer = rate == 0 ? 0 : mixerForRate(rate);
-        if (mixer == 0) { error = "设备采样率不可用"; return false; }
+        if (mixer == 0) { Close(); error = "设备采样率不可用"; return false; }
         int status;
         // Keep an initialized, stopped AUHAL for pause/resume and shared/hog
         // transitions. Recreating an IOProc during a HAL notification can stall.
@@ -137,7 +206,7 @@ internal sealed class BassOutput
         {
             DestroyUnit();
             stream = PTOutputOpen(id, rate, mixer, out status);
-            if (stream == 0) { error = $"Core Audio 初始化失败（{status}）"; return false; }
+            if (stream == 0) { Close(); error = $"Core Audio 初始化失败（{status}）"; return false; }
             (configuredDevice, configuredRate, configuredMixer) = (id,rate,mixer);
         }
         if (exclusive)
@@ -150,6 +219,7 @@ internal sealed class BassOutput
             }
             heldOutput = id;
         }
+        UpdateTone();
         status = PTOutputStart(stream);
         if (status != 0)
         {

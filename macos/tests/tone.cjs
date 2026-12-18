@@ -1,0 +1,28 @@
+const assert = require('node:assert/strict')
+const fixture = require('./playback-fixture.cjs')
+fixture(async ({ w, rpc, click, wait }) => {
+  await w.evaluate(() => document.querySelector('.gear').click())
+  await w.locator('[data-act="equalizer"]').click()
+  await w.locator('#tone').waitFor()
+  assert.equal(await w.locator('#tone input[type=range]').count(), 10)
+  await w.locator('#tone header select').selectOption({ label: '人声' })
+  await w.waitForFunction(async () => (await window.pure.invoke('tone')).tone.enabled)
+  await w.locator('#autoLevel').check()
+  await w.waitForFunction(async () => (await window.pure.invoke('tone')).tone.level)
+  const device = (await rpc('tone')).device
+  assert.equal((await rpc('audioDetails')).tone.gains[5], 3)
+  await assert.rejects(rpc('setTone', { key: device, keys: Array(10).fill('50') }), /频段/)
+  await w.screenshot({ path: '.build/screens/tone.png', scale: 'css' })
+  await click('closeDialog')
+  await rpc('toggle')
+  await wait(400)
+  const { devices } = await rpc('outputDevices')
+  await rpc('setOutput', { key: devices[0].id })
+  assert(!(await rpc('tone')).tone.enabled)
+  await rpc('setOutput', { key: '' })
+  assert((await rpc('tone')).tone.enabled)
+  console.log('PASS 10 bands, preset, level, validation, device isolation')
+}).catch((e) => {
+  console.error(e)
+  process.exitCode = 1
+})

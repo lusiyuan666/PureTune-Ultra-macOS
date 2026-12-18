@@ -152,9 +152,7 @@
     transform: translate(6%, 7%) rotate(13deg) scale(1.3);
   }
 }
-.flow .immersive.playing #ambient:before {
-  animation: drift 22s ease-in-out alternate infinite;
-}
+
 .painted #large .art {
   box-shadow:
     0 15px 29px #05051259,
@@ -188,7 +186,7 @@
   display: inline-block;
   white-space: pre;
 }
-#lines .line:not(.active) b span {
+#lines .line:not(.active):not(.overlap) b span {
   transform: none !important;
 }
 #lines .line b {

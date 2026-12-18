@@ -1,6 +1,23 @@
 // Only accept the current track supplied by the playback core. Renderer IPC
 // never supplies a remote address or filesystem path.
 const { nativeImage, net } = require('electron')
+const { createHash } = require('node:crypto')
+// One album often has only one cover. Keep encoded results, never raw
+// bitmaps. Hash bytes so replacing a local cover invalidates it immediately.
+const processed = new Map()
+let cachedBytes = 0
+let maxBytes = 12 * 1024 * 1024
+function cache(key, value) {
+  const bytes = (value.scene?.length || 0) + value.surface.length + value.thumb.length
+  if (bytes > maxBytes || processed.has(key)) return
+  while (processed.size && (cachedBytes + bytes > maxBytes || processed.size >= 12)) {
+    const oldest = processed.keys().next().value
+    cachedBytes -= processed.get(oldest).bytes
+    processed.delete(oldest)
+  }
+  processed.set(key, { bytes, value })
+  cachedBytes += bytes
+}
 let active
 function coverAddress(raw) {
   const url = new URL(String(raw).replace(/^http:/i, 'https:'))
@@ -32,6 +49,10 @@ async function decode(track, rpc, signal) {
       ? Buffer.from((await rpc('art', { key: track.key })) || '', 'base64')
       : await remote(track.cover, signal)
   if (!bytes.length || signal.aborted) return null
+  const digest = createHash('sha256').update(bytes).digest('hex')
+  return { digest, bytes }
+}
+function pixelsFor(bytes) {
   const image = nativeImage.createFromBuffer(bytes)
   if (image.isEmpty()) return null
   const { width, height } = image.getSize()
@@ -60,12 +81,17 @@ async function decode(track, rpc, signal) {
   return {
     samples: samples.toString('base64'),
     square: pixels(square, 256, 256),
+    classic: pixels(square, 160, 160),
     from: pixels(image, 24, 24),
     text: pixels(crop, 240, 135),
     thumb: image.resize({ width: 180, height: 180, quality: 'best' }).toJPEG(86).toString('base64'),
   }
 }
-function releaseArtwork() {
+function releaseArtwork(clear = false) {
+  if (clear) {
+    processed.clear()
+    cachedBytes = 0
+  }
   active?.controller.abort()
   active = null
 }
@@ -87,11 +113,36 @@ async function artwork(track, options, rpc) {
     return null
   }
   if (!input || active !== request) return null
-  const picture = ['Artwork', 'CinematicCover'].includes(options.effect)
+  const classic = options.effect === 'Classic' && !options.lyricLight
+  const picture = ['Artwork', 'CinematicCover', 'Classic'].includes(options.effect)
+  const key = JSON.stringify([
+    input.digest,
+    options.effect,
+    !!options.lyricLight,
+    !!options.light,
+    !!options.high,
+  ])
+  const hit = processed.get(key)
+  if (hit) {
+    processed.delete(key)
+    processed.set(key, hit)
+    request.finished = true
+    if (input.bytes) releaseArtwork()
+    return hit.value
+  }
+  if (!input.pixels) {
+    input.pixels = pixelsFor(input.bytes)
+    input.bytes = null
+  }
+  input = input.pixels
+  if (!input) {
+    releaseArtwork()
+    return null
+  }
   const result = await rpc('ambient', {
     key: input.samples,
-    keys: picture ? [input.square] : [],
-    source: options.effect === 'Artwork' ? 1 : 0,
+    keys: picture ? [classic ? input.classic : input.square] : [],
+    source: classic ? 2 : options.effect === 'Artwork' ? 1 : 0,
     value: options.lyricLight ? 1 : 0,
     from: input.from,
     text: input.text,
@@ -106,11 +157,14 @@ async function artwork(track, options, rpc) {
   const scene = result.image
     ? 'data:image/png;base64,' +
       nativeImage
-        .createFromBitmap(Buffer.from(result.image, 'base64'), { width: 576, height: 576 })
+        .createFromBitmap(Buffer.from(result.image, 'base64'), {
+          width: classic ? 512 : 576,
+          height: classic ? 512 : 576,
+        })
         .toPNG()
         .toString('base64')
     : null
-  return {
+  const output = {
     dominant: result.dominant,
     ink: result.ink,
     scene,
@@ -118,5 +172,35 @@ async function artwork(track, options, rpc) {
     surface: 'data:image/jpeg;base64,' + surface,
     thumb: input.thumb,
   }
+  if (active !== request) return null
+  request.finished = true
+  cache(key, output)
+  return output
 }
-module.exports = { artwork, releaseArtwork }
+function setLimit(bytes) {
+  maxBytes = bytes
+  while (processed.size && cachedBytes > maxBytes) {
+    const oldest = processed.keys().next().value
+    cachedBytes -= processed.get(oldest).bytes
+    processed.delete(oldest)
+  }
+}
+function trimCache() {
+  processed.clear()
+  cachedBytes = 0
+  if (active?.finished) releaseArtwork()
+}
+async function smallCover(track, rpc) {
+  const controller = new AbortController()
+  const slot = (active = { controller })
+  try {
+    const input = await decode(track, rpc, AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]))
+    if (!input || slot !== active) return
+    const image = nativeImage.createFromBuffer(input.bytes)
+    if (!image.isEmpty())
+      return image.resize({ width: 180, height: 180, quality: 'good' }).toJPEG(86).toString('base64')
+  } finally {
+    if (slot === active) active = null
+  }
+}
+module.exports = { smallCover, trimCache, artwork, releaseArtwork, setLimit, usage: () => cachedBytes }

@@ -1,12 +1,17 @@
+import { showComments, closeComments, commentTab, commentVisibility } from './comments.js'
+import { equalizer } from './tone.js'
 import { WordClock } from './lyric-motion.js'
 const wordClock = new WordClock()
-import { $, $$, esc, btn, icon, art, time, rpc, toast, pop } from './ui-kit.js'
+import { $, $$, esc, btn, icon, art, time, rpc, toast, pop, modal } from './ui-kit.js'
 
 import { TrackViewport } from './track-viewport.js'
 import { LyricViewport, lineAt } from './lyric-viewport.js'
-import { paintCover } from './ambient.js'
+import { paintCover, renderMode } from './ambient.js'
 const defaults = {
   smartSource: true,
+  energySaver: true,
+  backgroundSaver: true,
+  lyricMotion: 'classic',
   report0: false,
   report1: false,
   uiFont: 'auto',
@@ -143,18 +148,11 @@ const quality = (t) => {
   const desired = n === 2 ? t.format : qualities[n][i]
   const label =
     n === 2 ? '原音' : ['标准', n ? 'HQ' : '较高', 'HQ', 'SQ', 'Hi-Res', n ? '全景' : '臻音', '母带'][i]
-  const actual = ctx.state.quality?.replace(/音质$/, '')
-  const different = actual && actual !== desired && !['QQ 音乐', '网易云音乐'].includes(actual)
   const detail =
     n === 2 ? '本地音乐 · ' + desired : '所选 ' + desired + '　实际 ' + (ctx.state.quality || '等待播放')
   return n === 2
-    ? '<span class="quality pill" title="' +
-        esc(detail) +
-        '">' +
-        icon('AudioLines', 15) +
-        esc(label) +
-        '</span>'
-    : btn('quality', 'AudioLines', label, detail, 'quality pill' + (different ? ' different' : ''), 15)
+    ? btn('audioDetails', '', label, detail + ' · 输出详情', 'quality pill', 15)
+    : btn('quality', '', label, detail, 'quality pill', 15)
 }
 const volume = (home = false) => {
   const speaker = ctx.state.volume ? 'Volume2' : 'VolumeX'
@@ -218,13 +216,18 @@ const controls = (large) =>
     large ? 29 : 20,
   ) +
   btn('next', 'FastForward', '', '下一首', '', large ? 23 : 16)
-const queueButton = () => btn('queue', 'ListMusic', '', '待播清单 ⌘L', ctx.drawer ? 'on' : '', 20)
+let commentsOpen = false
+const commentButton = () => btn('comments', 'MessageCircle', '', '歌曲评论', commentsOpen ? 'on' : '', 19)
+const queueButton = () =>
+  btn('queue', 'ListMusic', '', '待播清单 ⌘L', ctx.drawer && !commentsOpen ? 'on' : '', 20)
 let lastKey,
   lastArt,
   signature = ''
 export function setState(s) {
+  const toolsChanged = $('#toolsPane') && JSON.stringify(ctx.state?.tools) !== JSON.stringify(s.tools)
   ctx.state = s
-  frame.dirty = true
+  if (toolsChanged) playTools(s.tools)
+  scheduleFrame()
   const t = s.track
   if (t) remember([t])
   if (!s.playing && document.body.classList.contains('playing')) clearBeat()
@@ -237,7 +240,9 @@ export function setState(s) {
     lastKey = t?.key
     if (!t && ctx.immersive) immersive(false)
     if ($('dialog').open && $('#lyricMatch') && $('dialog').dataset.song !== t?.key) $('dialog').close()
-    renderTrack(t)
+    if (visible()) renderTrack(t)
+    else deferredTrack = true
+    if (commentsOpen) drawQueue()
     loadChorus(t)
     if (ctx.immersive) tools()
     loadLyrics()
@@ -258,17 +263,18 @@ export function setState(s) {
     !!s.volume,
     t && liked(t.key),
     ctx.drawer,
+    commentsOpen,
   ])
   if (sig !== signature && !dragging) {
     signature = sig
     controlsCache = null
     $('#player').innerHTML = `<div class="controls">${mode()}${controls(false)}</div>
-     <button class="mini" data-act="lyrics" title="沉浸歌词">${art(t?.cover, 'tiny', t?.name, false)}</button>
+     <button class="mini" data-act="lyrics" title="沉浸歌词">${art(!deferredTrack && t?.cover, 'tiny', t?.name, false)}</button>
      <div class="info"><span class="now">00:00</span><button data-act="lyrics"><b>${esc(t?.name || 'PureTune Ultra')}</b><small>${esc(t?.artists || '选择音乐开始播放')}</small></button><span class="end">00:00</span>${slider('progress', '播放进度')}</div>
-     ${quality(t)}<div class="volumeBox">${volume(true)}</div>${block()}${t ? btn('addCurrent', 'Plus', '', '喜欢或添加到歌单') : ''}${queueButton()}`
+     ${quality(t)}<div class="volumeBox">${volume(true)}</div>${block()}${t ? btn('addCurrent', 'Plus', '', '喜欢或添加到歌单') : ''}${commentButton()}${queueButton()}`
     volumeCard($('#player').classList.contains('adjusting'))
     $('#transport').innerHTML =
-      `${slider('progress', '播放进度')}<div class="detail"><span class="now"></span>${quality(t)}${btn('pulse', 'AudioWaveform', '', cfg.pulse ? '关闭封面律动' : '开启封面律动', 'pill ' + (cfg.pulse ? 'on' : ''), 17)}<span class="end"></span></div>
+      `${slider('progress', '播放进度')}<div class="detail"><span class="now"></span>${quality(t)}${commentButton()}${btn('pulse', 'AudioWaveform', '', cfg.pulse ? '关闭封面律动' : '开启封面律动', 'pill ' + (cfg.pulse ? 'on' : ''), 17)}<span class="end"></span></div>
    <div class="controls">${mode()}${queueButton()}<em></em>${controls(true)}<em></em>${block()}${t ? heart(t) : ''}</div>
    <div class="volumeBox">${volume()}</div>`
     const footer = ctx.drawer && !ctx.immersive && $('#drawer > header:last-child')
@@ -322,13 +328,18 @@ function updateRanges() {
     }
     if (controls.second !== Math.floor(elapsed)) {
       controls.second = Math.floor(elapsed)
+      for (const r of controls.progress)
+        r.setAttribute('aria-valuetext', time(elapsed) + ' / ' + time(duration))
       for (const el of controls.now) el.textContent = time(elapsed)
     }
   }
   if (dragging !== 'volume' && controls.level !== ctx.state.volume) {
     controls.level = ctx.state.volume
     for (const el of $$('.volumeBox .level')) el.textContent = Math.round(controls.level * 100) + '%'
-    for (const r of controls.volume) range(r, controls.level)
+    for (const r of controls.volume) {
+      r.setAttribute('aria-valuetext', Math.round(controls.level * 100) + '%')
+      range(r, controls.level)
+    }
   }
 }
 export function progress(data) {
@@ -338,19 +349,21 @@ export function progress(data) {
     ctx.state.playing && Math.abs(predicted - data.position) < 0.09
       ? 0.75 * predicted + 0.25 * data.position
       : data.position
-  frame.dirty = true
+  scheduleFrame()
   ctx.state.position = data.position
   duration = data.duration
   tick = performance.now()
-  if (!document.hidden) updateRanges()
-  if (ctx.immersive && cfg.pulse && !document.hidden)
+  if (visible()) updateRanges()
+  if (ctx.immersive && visible() && !saving() && cfg.lyricMotion === 'immersive' && cfg.motion && cfg.pulse)
+    $('#aurora').style.opacity = String(0.15 + Math.min(1, data.peak || 0) * 0.23)
+  if (ctx.immersive && cfg.pulse && visible() && !saving())
     $('#large').style.setProperty('--pulse', 1 + data.peak * 0.042)
-  if (ctx.immersive && cfg.visualizer && data.bands && !document.hidden) {
+  if (ctx.immersive && cfg.visualizer && data.bands && visible() && !saving()) {
     bars.forEach((bar, i) => {
       bar.style.transform = `scaleY(${0.035 + 0.965 * data.bands[Math.floor(i / 2)]})`
     })
   }
-  if (ctx.desktop && (!ctx.immersive || document.hidden || ctx.focus)) follow(false)
+  if ((ctx.desktop || activity.mini) && (!ctx.immersive || !visible() || ctx.focus)) follow(false)
 }
 document.addEventListener('input', (e) => {
   const r = e.target
@@ -358,6 +371,11 @@ document.addEventListener('input', (e) => {
   dragging = r.className
   range(r, r.value)
   if (dragging === 'progress') {
+    if (ctx.immersive && cfg.lyricMotion === 'immersive' && lines.length) {
+      if (browsing) endBrowse(false)
+      const ms = +r.value * 1000 + 100 * (cfg.delay + (cfg.offset[ctx.state.track?.key] || 0))
+      viewport.preview(lineAt(lines, ms), ms)
+    }
     ranges().second = -1
     for (const el of ranges().now) el.textContent = time(r.value)
   } else {
@@ -376,19 +394,42 @@ document.addEventListener('change', (e) => {
 window.addEventListener('pointerup', () =>
   setTimeout(() => {
     if (dragging) {
+      if (dragging === 'progress' && cfg.lyricMotion === 'immersive') center()
       dragging = ''
       setState(ctx.state)
     }
   }, 50),
 )
+let deferredTrack = false,
+  deferredQueue = false
+export function trimInactive() {
+  if (visible()) return
+  // Keep current page actions (including hidden tabs), the full virtual
+  // lists and the play queue. Discard references left by earlier pages.
+  if (ctx.tracks.size > 400 && !$('dialog[open]')) {
+    const keep = new Set([ctx.state.track?.key])
+    for (const songs of [ctx.queue, ctx.songs]) for (const song of songs) keep.add(song.key)
+    for (const node of $$('[data-act],[data-track]')) {
+      if (node.dataset.track) keep.add(node.dataset.track)
+      for (const key of node.dataset.act?.match(/[012]--?\d+/g) || []) keep.add(key)
+    }
+    for (const key of ctx.tracks.keys()) if (!keep.has(key)) ctx.tracks.delete(key)
+  }
+  for (const node of [$('#drawer'), $('#lyricQueue')]) {
+    if (!ctx.drawer || node !== (ctx.immersive ? $('#lyricQueue') : $('#drawer'))) node.replaceChildren()
+  }
+}
 function renderTrack(t) {
+  deferredTrack = false
   $('#large').innerHTML = art(t?.cover, 'cover', t?.name, false)
   $('#meta').innerHTML = t
     ? `<h2>${esc(t.name)}</h2>${btn('artist:' + t.key, '', t.artists)}${btn('album:' + t.key, '', t.album)}`
     : ''
   paintCover(t, cfg)
 }
-export function queue(open = !ctx.drawer) {
+export function queue(open = !ctx.drawer || commentsOpen, comments = false) {
+  commentsOpen = open && comments
+  if (!commentsOpen) closeComments()
   if (ctx.focus && open) focusCover(false)
   if (ctx.immersive) wake()
   ctx.drawer = open
@@ -398,20 +439,29 @@ export function queue(open = !ctx.drawer) {
     queueView?.dispose()
     queueView = null
   }
-  $$('[data-act="queue"]').forEach((x) => x.classList.toggle('on', open))
+  for (const bar of [$('#player'), $('#transport')]) {
+    bar.querySelector('[data-act="queue"]')?.classList.toggle('on', open && !commentsOpen)
+    bar.querySelector('[data-act="comments"]')?.classList.toggle('on', commentsOpen)
+  }
 }
 let queueView
 export function drawQueue() {
   queueView?.dispose()
   queueView = null
   const dest = ctx.immersive ? $('#lyricQueue') : $('#drawer')
+  if (commentsOpen) return showComments(dest, ctx.state.track, visible())
+  if (!visible()) {
+    deferredQueue = true
+    return
+  }
+  deferredQueue = false
   const scroll = dest.querySelector('.qrows')?.scrollTop
   const row = (
     t,
   ) => `<div class="qrow ${isCurrent(t) ? 'current' : ''}" draggable="true" data-queue="${t.key}" data-track="${t.key}">
    <button data-act="playQ:${t.key}">${art(t.cover, 'tiny', t.name)}<span><b>${esc(t.name)}</b><small>${esc(t.artists)}</small></span></button>
    ${btn('soon:' + t.key, 'ListStart', '', '下一首播放', 'hover', 15)}${btn('remove:' + t.key, 'X', '', '从队列移除', 'hover', 16)}</div>`
-  dest.innerHTML = `<header><strong>待播清单</strong><small>${ctx.queue.length}</small><em></em>${btn('locateQ', 'LocateFixed', '', '定位当前歌曲')}${btn('insert', 'Plus', '', '从当前页插歌')}${btn('clear', 'Trash2', '', '清空', '', 16)}${btn('queue', 'X', '', '关闭')}</header><div class="qrows">${ctx.queue.length ? '<div class="queue-window"></div>' : '<p class="empty">待播清单为空</p>'}</div>${ctx.immersive ? '' : `<header>${block()}<em></em>${quality(ctx.state.track)}</header>`}`
+  dest.innerHTML = `<header><strong>待播清单</strong><small>${ctx.queue.length}</small><em></em>${btn('comments', 'MessageCircle', '', '切换到评论')}${btn('locateQ', 'LocateFixed', '', '定位当前歌曲')}${btn('insert', 'Plus', '', '从当前页插歌')}${btn('clear', 'Trash2', '', '清空', '', 16)}${btn('queue', 'X', '', '关闭')}</header><div class="qrows">${ctx.queue.length ? '<div class="queue-window"></div>' : '<p class="empty">待播清单为空</p>'}</div>${ctx.immersive ? '' : `<header>${block()}<em></em>${quality(ctx.state.track)}</header>`}`
   if (!ctx.queue.length) return
   const scroller = dest.querySelector('.qrows')
   queueView = new TrackViewport(scroller.firstElementChild, scroller, ctx.queue, 54, row)
@@ -448,13 +498,12 @@ export function immersive(show = !ctx.immersive) {
     tools()
     follow(true)
     center()
-    cancelAnimationFrame(frame.id)
-    frame.id = requestAnimationFrame(frame)
-  } else if (restoreWindow && ctx.full) {
+    scheduleFrame()
+  } else if (restoreWindow) {
     // Restore the native window after the homepage has become fully visible.
     // A reversal cancels this request, including under Reduce Motion.
     Promise.allSettled(panel.getAnimations().map((a) => a.finished)).then(() => {
-      if (transition === epoch && !ctx.immersive && ctx.full) rpc('fullscreen', { flag: false }).catch(toast)
+      if (transition === epoch && !ctx.immersive) rpc('fullscreen', { flag: false }).catch(toast)
     })
   }
   updateBeat()
@@ -465,6 +514,7 @@ function tools() {
     btn('full', ctx.full ? 'Minimize' : 'Maximize', ctx.full ? '退出全屏' : '全屏') +
     btn('smaller', '', 'A−', '缩小歌词') +
     btn('bigger', '', 'A+', '放大歌词') +
+    btn('playTools', 'Clock3', '', '播放工具 ⇧⌘T') +
     btn('sync', 'Clock3', '歌词校时', '歌词校时', 'pill') +
     btn('desktop', '', ctx.desktop ? '桌面歌词 · 开' : '桌面歌词 · 关', '桌面歌词', 'pill') +
     (ctx.desktop
@@ -552,6 +602,7 @@ function drawLines() {
     `<div class="empty">${lyricSource === '正在载入歌词' ? lyricSource : '暂无歌词'}${ctx.state.track && lyricSource !== '正在载入歌词' ? btn('match', 'Search', '匹配歌词') : ''}</div>`,
   )
   follow(true)
+  scheduleFrame()
 }
 function center() {
   if (!browsing && ctx.immersive) viewport.center()
@@ -560,7 +611,7 @@ function follow(visual) {
   const s = ctx.state
   const ms = wordClock.read(performance.now()) + 100 * (cfg.delay + (cfg.offset[s.track?.key] || 0))
   const i = lineAt(lines, ms)
-  if (ctx.desktop) {
+  if ((ctx.desktop || activity.mini) && !activity.suspended) {
     const l = lines[i],
       text = l
         ? l.text + (cfg.translate && l.translation ? '\n' + l.translation : '')
@@ -576,21 +627,39 @@ function follow(visual) {
       })
     }
   }
-  if (!visual || !lines.length || !ctx.immersive) return
+  if (
+    !visual ||
+    !lines.length ||
+    !ctx.immersive ||
+    !visible() ||
+    (dragging === 'progress' && cfg.lyricMotion === 'immersive')
+  )
+    return
   if (ctx.focus) return
   active = i
   viewport.move(i, browsing)
   viewport.sweep(ms)
 }
-let previousFrame = 0
+let activity = { visible: true, low: false, suspended: false }
+const visible = () => activity.visible && !document.hidden
+const saving = () => cfg.lyricMotion === 'light' || (cfg.energySaver && activity.low)
+let previousFrame = 0,
+  pendingFrame = null
+function scheduleFrame() {
+  if (!ctx.immersive || !visible() || ctx.focus || !lines.length) {
+    if (pendingFrame !== null) cancelAnimationFrame(pendingFrame)
+    pendingFrame = null
+  } else if (pendingFrame === null) pendingFrame = requestAnimationFrame(frame)
+}
 function frame(now) {
-  if (!ctx.immersive) return
-  if (!document.hidden && !ctx.focus && (!cfg.fps || now - previousFrame >= 1000 / cfg.fps - 0.8)) {
+  pendingFrame = null
+  if (!ctx.immersive || !visible() || ctx.focus) return
+  const cap = saving() ? 30 : cfg.fps
+  if (!ctx.state.playing || !cap || now - previousFrame >= 1000 / cap - 0.8) {
     previousFrame = now
-    if (ctx.state.playing || frame.dirty) follow(true)
-    frame.dirty = false
+    follow(true)
   }
-  frame.id = requestAnimationFrame(frame)
+  if (ctx.state.playing) scheduleFrame()
 }
 const rolling = $('#rolling')
 function endBrowse(recenter = true) {
@@ -645,6 +714,42 @@ function syncMenu() {
   )
 }
 let mute = 0.75
+function playTools(status = ctx.state.tools || {}) {
+  const minutes = $('#timerMinutes')?.value
+  const { stopWhen, deadline, pointA, pointB } = status
+  const stop =
+    stopWhen === 'timer'
+      ? new Date(deadline).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }) + ' 暂停'
+      : stopWhen === 'song'
+        ? '本曲结束后暂停'
+        : stopWhen === 'queue'
+          ? '顺序播完队列后暂停'
+          : '未启用'
+  const stamp = (t) => (t == null ? '未设置' : time(t) + '.' + (Math.floor(t * 10) % 10))
+  const item = (k, label) => btn('tool:' + k, '', label, label, 'glass')
+  modal(
+    '<section id="toolsPane"><h2>播放工具</h2><h3>睡眠定时</h3><p>' +
+      esc(stop) +
+      '</p><header>' +
+      [15, 30, 45, 60].map((m) => item(m, m + ' 分钟')).join('') +
+      '</header><header><input id="timerMinutes" aria-label="自定义分钟" type="number" required min="1" max="1440" value="20">' +
+      item('custom', '分钟后暂停') +
+      '</header><header>' +
+      item('song', '播完本曲') +
+      item('queue', '播完队列') +
+      item('cancel', '取消定时') +
+      '</header><h3>A-B 循环</h3><p>A　' +
+      stamp(pointA) +
+      '　　 B　' +
+      stamp(pointB) +
+      '</p><header>' +
+      item('a', '标记 A') +
+      item('b', '标记 B') +
+      item('clear', '清除区间') +
+      '</header><p>在播放中依次标记起点和终点。切歌时自动清除。曲终或队列定时与区间循环互斥。</p></section>',
+  )
+  if (minutes) $('#timerMinutes').value = minutes
+}
 export async function playerAction(op, key, el) {
   const s = ctx.state,
     t = s.track
@@ -686,17 +791,87 @@ export async function playerAction(op, key, el) {
     case 'mute':
       if (s.volume) mute = s.volume
       return rpc('volume', { value: s.volume ? 0 : mute })
+    case 'equalizer':
+      return equalizer()
+    case 'playTools':
+      return playTools()
+    case 'tool': {
+      const numeric = Number(key)
+      const args = numeric ? { text: 'timer', value: numeric * 60 } : { text: key, key: t?.key }
+      if (key === 'custom') {
+        const input = $('#timerMinutes')
+        if (!input.reportValidity()) return
+        args.text = 'timer'
+        args.value = +input.value * 60
+      }
+      const status = await rpc('playTools', args)
+      if ($('#toolsPane')) playTools(status)
+      return
+    }
+    case 'audioDetails': {
+      const key = t?.key
+      const info = await rpc('audioDetails')
+      if (ctx.state.track?.key !== key) return toast('歌曲已切换，请重新查看')
+      const hz = (rate) => (rate ? Number((rate / 1000).toFixed(3)) + ' kHz' : '未启用')
+      const items = [
+        ['音源', t ? ctx.sourceNames[t.source] : '未播放'],
+        [
+          '解码格式',
+          [
+            info.format?.replace(/^Stream/, '') || t?.format,
+            info.bits ? info.bits + ' bit' : '',
+            info.channels ? info.channels + ' 声道' : '',
+          ]
+            .filter(Boolean)
+            .join(' · ') || '未知',
+        ],
+        ['设备', info.device + ' · ' + info.transport],
+        ['音源采样率', hz(info.source)],
+        ['设备采样率', hz(info.rate)],
+        ['输出模式', !info.rate ? '待机' : info.exclusive ? 'Core Audio 独占' : 'Core Audio 共享'],
+        ['重采样', !info.source || !info.rate ? '待机' : info.source === info.rate ? '无需转换' : 'BASSmix'],
+        [
+          '自动匹配',
+          info.matched
+            ? '已调整设备，释放后恢复'
+            : info.matchRate
+              ? '已启用 · 仅在独占时生效'
+              : info.canMatch
+                ? '关闭'
+                : '跟随系统',
+        ],
+        ['十段均衡器', info.tone?.enabled ? '开启' : '关闭'],
+        ['音量均衡', info.tone?.level ? '开启' : '关闭'],
+        ['软件音量', info.muted ? '已静音' : Math.round(info.volume * 100) + '%'],
+      ]
+      return modal(
+        '<h2>音频输出详情</h2><p>' +
+          esc(t?.name || '未播放') +
+          '</p><dl class="signalInfo">' +
+          items.map(([k, v]) => '<dt>' + esc(k) + '</dt><dd>' + esc(v) + '</dd>').join('') +
+          '</dl><p>采样率相同只表示无需重采样。位深由解码器报告，未验证逐位一致性。</p>',
+      )
+    }
     case 'quality': {
       const n = t?.source ?? cfg.source
       return pop(
         el,
-        qualities[n]
-          .map((v, i) => (v ? btn('setQuality:' + i, s.preferences[n] === i ? 'Check' : '', v) : ''))
-          .join(''),
+        '<small>实际播放 · ' +
+          esc(s.quality || '等待播放') +
+          '</small>' +
+          qualities[n]
+            .map((v, i) => (v ? btn('setQuality:' + i, s.preferences[n] === i ? 'Check' : '', v) : ''))
+            .join('') +
+          btn('audioDetails', 'AudioLines', '音频输出详情') +
+          btn('equalizer', 'SlidersHorizontal', '均衡器'),
       )
     }
     case 'setQuality':
       return rpc('quality', { source: t?.source ?? cfg.source, value: +key })
+    case 'comments':
+      return queue(!commentsOpen, true)
+    case 'commentTab':
+      return commentTab(key)
     case 'queue':
       return queue()
     case 'locateQ':
@@ -742,7 +917,7 @@ export async function playerAction(op, key, el) {
       lastLine = ''
       tools()
       follow(false)
-      return
+      return updateBeat()
     case 'jump':
       if (!lines[key] || !t) return
       endBrowse(+key === active)
@@ -791,10 +966,44 @@ const bars = Array.from({ length: 48 }, () => $('#spectrum').appendChild(documen
 function clearBeat() {
   for (const b of bars) b.style.transform = 'scaleY(.035)'
   $('#large').style.setProperty('--pulse', 1)
+  $('#aurora').style.removeProperty('opacity')
+}
+let lastBudget
+export function setActivity(state) {
+  const opened = state.mini && !activity.mini
+  activity = state
+  if (opened) {
+    lastLine = ''
+    follow(false)
+  }
+  updateBeat()
 }
 export function updateBeat() {
-  $('#spectrum').hidden = !cfg.visualizer
-  return rpc('spectrum', { flag: ctx.immersive && (cfg.pulse || cfg.visualizer) && !document.hidden })
+  const shown = visible()
+  if (shown && deferredTrack) {
+    const t = ctx.state.track
+    renderTrack(t)
+    $('#player .mini').innerHTML = art(t?.cover, 'tiny', t?.name, false)
+  }
+  if (shown && deferredQueue && ctx.drawer) drawQueue()
+  commentVisibility(shown)
+  const captions = (ctx.desktop || activity.mini) && !activity.suspended
+  const mode = shown ? (ctx.immersive ? 'lyrics' : 'home') : captions ? 'caption' : 'idle'
+  const value = mode === 'lyrics' ? 25 : captions ? 100 : shown ? 200 : -1
+  const flag = mode === 'lyrics' && !saving() && (cfg.pulse || cfg.visualizer)
+  document.documentElement.dataset.lyricMotion = cfg.lyricMotion
+  document.documentElement.classList.toggle('energySaver', !!saving())
+  renderMode(mode)
+  $('#spectrum').hidden = !cfg.visualizer || saving()
+  if (!flag) clearBeat()
+  if (!cfg.pulse) $('#aurora').style.removeProperty('opacity')
+  scheduleFrame()
+  const key = value + '/' + flag + '/' + cfg.backgroundSaver
+  if (lastBudget === key) return
+  lastBudget = key
+  return rpc('spectrum', { flag, value, saver: cfg.backgroundSaver }).catch(() => {
+    if (lastBudget === key) lastBudget = undefined
+  })
 }
 document.addEventListener('visibilitychange', updateBeat)
 export function captionOptions() {
@@ -809,6 +1018,7 @@ export function captionOptions() {
 }
 export function focusCover(enabled) {
   ctx.focus = enabled
+  scheduleFrame()
   document.body.classList.toggle('focus-cover', enabled)
   $('#rolling').inert = $('#lingo').inert = enabled
   $('#large').setAttribute('aria-pressed', String(enabled))

@@ -220,3 +220,80 @@ test('beta transport errors only allow a verified, strictly newer stable release
   badSignature = true
   await assert.rejects(check('1.0.0'), /验证失败/)
 })
+test('signed deltas bind both versions and cannot replace full package metadata', () => {
+  const delta = { from: '1.2.12', size: 5, sha256: release.sha256 }
+  assert.deepEqual(verifyEnvelope(sign({ delta }), 'stable', publicKey).delta, delta)
+  for (const changes of [
+    { from: '../invalid' },
+    { from: release.version },
+    { size: release.size },
+    { size: 0 },
+    { sha256: 'bad' },
+  ])
+    assert.throws(() => verifyEnvelope(sign({ delta: { ...delta, ...changes } }), 'stable', publicKey))
+})
+test('delta failure falls back to the full image once, mismatched base never tries a patch', async (t) => {
+  for (const mode of ['success', 'bad', 'other']) {
+    const ops = []
+    const home = temp(t)
+    const candidate = { ...release, delta: { from: '1.2.12', size: 5, sha256: release.sha256 } }
+    const m = manager({
+      home,
+      current: mode === 'other' ? '1.2.11' : '1.2.12',
+      target: 'app',
+      lookup: async () => candidate,
+      notify: () => {},
+      quit: () => ops.push('quit'),
+      download: async ({ release }) => {
+        ops.push(release.from ? 'patch' : 'full')
+        return path.join(home, 'dummy')
+      },
+      install: {
+        preflight: async () => {},
+        stageDelta: async () => {
+          if (mode === 'bad') throw Error()
+          return 'delta'
+        },
+        stageImage: async () => 'dmg',
+        handoff: async (app, kind) => ops.push(kind),
+      },
+    })
+    await m.check()
+    await m.upgrade()
+    assert.deepEqual(
+      ops,
+      mode === 'success'
+        ? ['patch', 'delta', 'quit']
+        : mode === 'bad'
+          ? ['patch', 'full', 'dmg', 'quit']
+          : ['full', 'dmg', 'quit'],
+    )
+  }
+})
+test('rate limited stable source uses a signed fallback until Retry-After expires', async (t) => {
+  const feed = require('../app/update-feed.cjs')
+  const signed = fs.readFileSync(path.resolve('../updates/stable.json'), 'utf8')
+  const original = global.fetch,
+    clock = Date.now
+  let time = clock(),
+    primary = 0,
+    fallback = 0
+  t.after(() => {
+    global.fetch = original
+    Date.now = clock
+  })
+  Date.now = () => time
+  global.fetch = async (url) => {
+    if (url.hostname === 'github.com') {
+      if (++primary === 1) return new Response('', { status: 429, headers: { 'Retry-After': '20' } })
+    } else fallback++
+    return new Response(signed)
+  }
+  const read = () => feed.lookup('stable', new AbortController().signal, '1.0.0')
+  await read()
+  await read()
+  assert.deepEqual([primary, fallback], [1, 2])
+  time += 21000
+  await read()
+  assert.deepEqual([primary, fallback], [2, 2])
+})

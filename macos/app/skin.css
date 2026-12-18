@@ -199,8 +199,7 @@ html[data-effect='Solid'].custom-skin #backdrop,
   display: none;
 }
 @media (prefers-reduced-motion: no-preference) {
-  html.flow.custom-skin:is([data-effect='Flow'], [data-effect='Diffuse']) body.playing #backdrop:after,
-  html.flow:is([data-effect='Flow'], [data-effect='Diffuse']) .sampleSurface:after {
+  html.flow:is([data-effect='Flow'], [data-effect='Diffuse'],[data-effect='Artwork']) .sampleSurface:after {
     animation: drift var(--flow-time) ease-in-out infinite alternate;
   }
 }
@@ -217,10 +216,17 @@ html[data-effect='Solid'].custom-skin #backdrop,
     0 5px 20px var(--shadow);
 }
 #player {
-  max-width: calc(100vw - var(--side) - 40px);
+  max-width: calc(100vw - var(--side) - 54px);
   width: max-content;
 }
+#homeScene {
+  position: fixed;
+  inset: 0;
+  overflow: clip;
+  pointer-events: none;
+}
 #player .info {
+  margin-inline: 3px 8px;
   width: clamp(173px, 21vw, 346px);
   min-width: 108px;
   flex: 1 1 auto;
@@ -606,13 +612,6 @@ html[data-effect='Solid'].custom-skin #backdrop,
 .queued #lyricQueue .current {
   color: var(--soft);
 }
-.quality.different::after {
-  content: '';
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: #ffaf46;
-}
 [data-lyrics='DominantBlur'] #skinScene {
   filter: blur(12px) saturate(156%) brightness(0.68);
   inset: -15%;
@@ -629,4 +628,137 @@ html[data-effect='Solid'].custom-skin #backdrop,
 [data-lyrics='DominantBlur'][data-lyric-mode='Light'] #skinScene {
   filter: blur(12px) saturate(125%);
   opacity: 0.4;
+}
+
+/* Occluded layers must not keep compositing their cover animation. */
+html:is([data-render='lyrics'],[data-render='idle'],[data-render='caption'],.energySaver) #backdrop:after,
+html:is([data-render='idle'],[data-render='caption'],.energySaver) #ambient:before {
+  animation-play-state: paused !important;
+}
+html.energySaver .line .verse {
+  filter: none !important;
+}
+
+/* Extra motion is opt-in. The interlude is positioned inside the measured
+   space before the next verse, so it cannot push the timeline around. */
+.restDots {
+  display: flex;
+  gap: .22em;
+  position: absolute;
+  top: -.39em;
+  left: .45em;
+  pointer-events: none;
+  color: var(--lyric-ink);
+}
+.restDots i {width: .235em; height: .235em; background: currentColor; border-radius:50%}
+.line[data-voice='right'] {text-align:right}
+.line[data-voice='right'] .verse {transform-origin:right center}
+.line[data-voice='both'] {text-align:center}
+.line[data-voice='backing'] .verse {font-size:.72em;padding-left:1em;opacity:.72}
+#lines .line.overlap .verse {filter:none;opacity:.92;transform:none}
+#lines .line.overlap:not(.active) b span {
+  background-clip:text;
+  color:transparent;
+  background-image:linear-gradient(var(--lyric-faint),var(--lyric-faint));text-shadow:none;
+}
+#aurora {
+  position:absolute;
+  inset:-12%;
+  pointer-events:none;
+  display:none;
+  opacity:.15;
+  transition:opacity .32s ease;
+  background:radial-gradient(ellipse at 24% 12%,var(--art-primary,transparent),transparent 60%),
+    radial-gradient(ellipse at 77% 88%,var(--art-secondary,transparent),transparent 64%);
+}
+@media (prefers-reduced-motion:no-preference){
+  html.flow.painted[data-lyric-motion='immersive'][data-render='lyrics']:not(.energySaver):not([data-lyrics='Solid'],[data-lyrics='Classic']) #aurora {
+    display:block;
+    animation:drift var(--flow-time) ease-in-out infinite alternate;
+  }
+}
+html[data-lyric-motion='light'] .line .verse {transition:opacity .15s}
+
+.signalInfo { display:grid;grid-template-columns:auto 1fr;gap:13px 24px;align-items:baseline;padding:18px;border-radius:14px;background:var(--hover);font-size:13px; }
+.signalInfo dt {opacity:.74}
+.signalInfo dd {margin:0;text-align:right;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+
+#settingSearch {width:100%;padding:9px 12px;margin-block:9px 6px}
+main :is(.panel,h3)[hidden]{display:none!important}
+dialog:has(#quick) {width:min(600px,86vw);max-width:none;text-align:left;padding:14px 14px 10px}
+#quick header{margin:0 30px 12px 7px}
+#quick input{flex:1;min-width:0;background:none;border:0;box-shadow:none;font:500 18px -apple-system;padding:4px}
+#quickItems{overflow:auto;max-height:min(50vh,380px);border-block:1px solid var(--line);padding:7px 0}
+#quickItems button{display:flex;align-items:center;gap:10px;padding:10px;width:100%;justify-content:flex-start;border-radius:9px;text-align:left}
+#quickItems button[aria-selected=true]{color:white;background:#176bd4}
+#quickItems span,#quickItems small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#quickItems small{margin-left:auto;max-width:44%;opacity:.78}
+#quick footer{display:flex;font-size:12px;align-items:center;justify-content:space-between;min-height:34px;padding:7px 6px 0}
+#quick footer button{font-size:12px;opacity:.8}
+#quickItems button[aria-selected=true] small{color:inherit;opacity:.9}
+#toolsPane {max-width:432px}
+#toolsPane h3 {font-size:15px;margin:19px 0 6px}
+#toolsPane input {width:82px}
+#toolsPane header {flex-wrap:wrap;margin:9px 0}
+#toolsPane button {padding:8px 13px;border-radius:10px}
+#toolsPane p{font-size:13px;font-variant-numeric:tabular-nums}
+
+#tone{width:min(445px,66vw)}
+#tone header {justify-content:space-between}
+#tone .bands{display:grid;grid-template-columns:repeat(10,1fr);gap:2px;padding:18px 2px}
+#tone .bands label{display:grid;justify-items:center;gap:9px;font:12px -apple-system}
+#tone .bands input{writing-mode:vertical-lr;direction:rtl;appearance:auto;width:18px;height:135px}
+#tone .bands output{font-variant-numeric:tabular-nums}
+#tone p{font-size:12px;opacity:.74}
+#tags label{display:grid;grid-template-columns:76px 1fr;align-items:center;margin:12px 0;text-align:left}
+#tags [role=status]{white-space:pre-line;overflow-wrap:anywhere;max-height:120px;overflow:auto;text-align:left}
+#tags input{min-width:0;width:100%}
+.smart-bar{display:flex;align-items:center;gap:10px;margin:8px 0 15px}
+.smart-bar select{max-width:190px}
+.smart-bar small{margin-left:auto;color:var(--muted)}
+#rules{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;text-align:left}
+#rules label:has(input:not([type=checkbox])),#rules label:has(select){display:grid;gap:5px;font-size:12px}
+#rules small{grid-column:1/-1;line-height:1.5}
+#rules input,#rules select{min-width:0}
+#rules output{align-self:center}
+
+.inlineNotice{font-size:13px;color:var(--ink);line-height:1.5;overflow-wrap:anywhere}
+body.opaque :is(aside.glass,#player,#popup,dialog,#drawer,#batch,.panel.glass,#suggestions,#folded.show header){
+  background:Canvas!important;color:CanvasText;backdrop-filter:none!important
+}
+body.opaque #backdrop{opacity:0}
+body.contrast{--soft:color-mix(in srgb,CanvasText 90%,Canvas);--line:color-mix(in srgb,CanvasText 48%,Canvas);--ink:CanvasText}
+body.contrast :is(small,.titles,.record-byline,.smart-bar small){color:var(--ink);opacity:1}
+body.contrast :focus-visible{outline:3px solid CanvasText!important;outline-offset:1px}
+body.contrast :is(input,select){border:1px solid var(--line)}
+dialog :focus-visible,#player :focus-visible,.row :focus-visible{outline-offset:-2px}
+#storage>label{display:grid;grid-template-columns:1fr 1fr 105px 32px;gap:10px;align-items:center;text-align:left;margin-bottom:12px}
+#storage p{font-size:12px;line-height:1.6;text-align:left}
+
+/* Move the shared host. Both sides of a cover transition inherit one transform.
+   Pausing keeps the current phase. Hidden hosts have no running CSS animation. */
+@keyframes albumDrift {
+  from { transform: scale(1.14) translate3d(-3%, -2%, 0); }
+  to { transform: scale(1.21) translate3d(4%, 3%, 0); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  html.flow[data-render='lyrics']:not(.energySaver):not([data-lyrics='Solid']) #ambient,
+  html.flow[data-render='home']:not(.energySaver):is([data-effect='Flow'],[data-effect='Diffuse'],[data-effect='Artwork']) #backdrop {
+    animation: albumDrift var(--flow-time) ease-in-out infinite alternate;
+  }
+  html.flow body:not(.playing) :is(#ambient,#aurora,#backdrop) {
+    animation-play-state: paused !important;
+  }
+}
+html:not([data-render='home']) #backdrop,
+html:not([data-render='lyrics']) #ambient { animation:none !important }
+body:not(.opaque) :is(#shell,#immersive)::after {
+  content:'';
+  position:fixed;
+  inset:0;
+  pointer-events:none;
+  z-index:7;
+  background-image:var(--fine-grain);
+  background-size:var(--grain-size);
+  opacity:.012;
 }

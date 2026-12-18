@@ -7,7 +7,7 @@
     <DefineConstants>$(DefineConstants);PURETUNE_MAC</DefineConstants>
     <Root>../../CloudLitePlayer</Root>
     <S>$(Root)/Services</S>
-    <Version>1.2.25</Version>
+    <Version>1.3.1</Version>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
   </PropertyGroup>
   <ItemGroup>
@@ -16,9 +16,10 @@
     <Compile Include="$(S)/CrossPlaylistStore.cs;$(S)/CrossPlaylistBackup.cs;$(S)/ChorusLocator.cs;$(S)/SavedTrackSnapshot.cs;$(S)/RecordingMatcher.cs"/>
     <Compile Include="$(S)/ListeningSession.cs;$(S)/AppearanceProfile.cs;$(S)/ColorExtractor.cs;$(S)/LiquidGlassService.cs"/>
     <Compile Include="$(S)/LocalMusic*.cs;$(S)/LocalArtwork.cs;$(S)/LocalLyricsMatcher.cs;$(S)/NcmAudioService.cs"/>
-    <Compile Include="$(S)/Netease*.cs;$(S)/QQMusicApiClient.cs;$(S)/PlaylistSongEditor.cs;$(S)/QrcDecoder.cs;$(S)/LrcParser.cs;$(S)/LyricSweep.cs"/>
+    <Compile Include="$(S)/SongComments.cs;$(S)/BackgroundAudioBuffer.cs;$(S)/Netease*.cs;$(S)/QQMusicApiClient.cs;$(S)/PlaylistSongEditor.cs;$(S)/QrcDecoder.cs;$(S)/LrcParser.cs;$(S)/LyricSweep.cs"/>
     <PackageReference Include="ManagedBass" Version="4.0.2"/>
     <PackageReference Include="ManagedBass.Mix" Version="4.0.2"/>
     <PackageReference Include="QRCoder" Version="1.6.0"/>
+    <PackageReference Include="TagLibSharp" Version="2.3.0"/>
   </ItemGroup>
 </Project>

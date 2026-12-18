@@ -6,7 +6,7 @@ const fs = require('node:fs'),
   path = require('node:path')
 const { execFileSync: exec } = require('node:child_process')
 const assert = require('node:assert/strict')
-const { filename } = require('../app/update-feed.cjs')
+const { filename, deltaName } = require('../app/update-feed.cjs')
 const { version } = require('../package.json')
 const screenshot = path.resolve('.build/screens')
 fs.mkdirSync(screenshot, { recursive: true })
@@ -16,6 +16,7 @@ const appPath = path.join(tmp, 'PureTune Ultra.app'),
 const exe = path.join(appPath, 'Contents/MacOS/PureTune Ultra')
 const src =
   process.env.PURETUNE_EXE || path.resolve('artifacts/PureTune Ultra.app/Contents/MacOS/PureTune Ultra')
+const deltaFrom = process.env.UPDATE_DELTA_FROM
 const live = process.env.UPDATE_LIVE === '1'
 const remote = process.env.UPDATE_PUBLIC_UPGRADE === '1'
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -31,8 +32,9 @@ async function run() {
     const file = path.join(appPath, 'Contents/Resources/app/package.json')
     const pkg = JSON.parse(fs.readFileSync(file))
     if (process.env.UPDATE_ORIGINAL === '1') {
-      assert(['1.2.13', '1.2.15', '1.2.17', '1.2.18'].includes(pkg.version))
+      assert(['1.2.13', '1.2.15', '1.2.17', '1.2.18', '1.2.25', '1.3.0'].includes(pkg.version))
       exec('/usr/bin/codesign', ['--verify', '--deep', '--strict', appPath])
+      if (deltaFrom) assert.equal(deltaFrom, pkg.version)
       console.log('PASS original signed application', pkg.version)
     } else {
       pkg.version = '1.2.13'
@@ -87,14 +89,15 @@ async function run() {
               await new Promise((r) => setTimeout(r, 600))
               return new Response(fs.readFileSync(url.href.endsWith('beta.json') ? paths.beta : paths.stable))
             }
-            if (!url.href.endsWith('.dmg')) throw Error('Unexpected URL')
+            if (!url.href.endsWith(paths.expected)) throw Error('Unexpected URL')
             const begin = Number(opts.headers.Range?.match(/\d+/)?.[0] || 0)
             if (begin) fs.writeFileSync(paths.range, String(begin))
             const length = fs.statSync(paths.dmg).size
+            const chunkSize = Math.min(1024 * 1024, Math.max(1, Math.ceil(length / 180)))
             const chunks = async function* () {
               for await (const chunk of fs.createReadStream(paths.dmg, {
                 start: begin,
-                highWaterMark: 1024 * 1024,
+                highWaterMark: chunkSize,
               })) {
                 opts.signal.throwIfAborted()
                 await new Promise((r) => setTimeout(r, 18))
@@ -108,9 +111,10 @@ async function run() {
           }
         },
         {
-          beta: path.resolve('../updates/beta.json'),
-          stable: path.resolve('../updates/stable.json'),
-          dmg: path.resolve('artifacts', filename(version)),
+          beta: process.env.LOCAL_BETA_FEED || path.resolve('../updates/beta.json'),
+          stable: process.env.LOCAL_UPDATE_FEED || path.resolve('../updates/stable.json'),
+          expected: deltaFrom ? deltaName(deltaFrom, version) : filename(version),
+          dmg: path.resolve('artifacts', deltaFrom ? deltaName(deltaFrom, version) : filename(version)),
           range: path.join(tmp, 'range'),
         },
       )
@@ -182,7 +186,12 @@ async function run() {
     assert(procs().length > 0, 'updated application did not restart')
     assert.equal(JSON.parse(fs.readFileSync(path.join(profile, 'Updates/preferences.json'))).automatic, false)
     exec('/usr/bin/codesign', ['--verify', '--deep', '--strict', appPath])
-    console.log('PASS signed DMG, pause/resume, replacement and healthy restart', version)
+    console.log(
+      'PASS signed',
+      deltaFrom ? 'delta' : 'DMG',
+      'pause/resume, replacement and healthy restart',
+      version,
+    )
   } finally {
     if (!closed) await app.close().catch(() => {})
     for (const l of procs()) process.kill(Number(l.trim().split(/\s+/)[0]), 'SIGTERM')

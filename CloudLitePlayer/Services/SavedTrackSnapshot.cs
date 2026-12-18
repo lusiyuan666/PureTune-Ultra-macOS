@@ -9,6 +9,8 @@ public class SavedTrackSnapshot
     public MusicSource Source { get; set; } = MusicSource.Netease;
     public string ExternalId { get; set; } = string.Empty;
     public string MediaMid { get; set; } = string.Empty;
+    public int CueFrame {get;set;}=-1;
+    public int CueEnd {get;set;}
     public string LocalFilePath { get; set; } = string.Empty;
     public string Name { get; set; } = string.Empty;
     public List<ArtistRef>? ArtistList { get; set; }
@@ -30,7 +32,7 @@ public class SavedTrackSnapshot
         IsImported = t.IsImported,
         ExternalId = t.ExternalId,
         MediaMid = t.MediaMid,
-        LocalFilePath = t.LocalFilePath,
+        LocalFilePath = t.LocalFilePath, CueFrame=t.CueFrame,CueEnd=t.CueEnd,
         Name = t.Name,
         ArtistList = t.ArtistList,
         Artists = t.Artists,
@@ -52,7 +54,7 @@ public class SavedTrackSnapshot
         IsImported = IsImported,
         ExternalId = ExternalId,
         MediaMid = MediaMid,
-        LocalFilePath = LocalFilePath,
+        LocalFilePath = LocalFilePath, CueFrame=CueFrame,CueEnd=CueEnd,
         Name = Name,
         ArtistList = ArtistList ?? [],
         Artists = Artists,

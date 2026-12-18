@@ -130,20 +130,31 @@ function manager({
     try {
       ensureFolder()
       await install.preflight(target, release.size)
-      const file = await download({
-        folder,
-        release,
-        signal: ctrl.signal,
-        onProgress: (p) => send({ ...p, phase: p.verifying ? 'verifying' : 'downloading' }),
-      })
-      ctrl.signal.throwIfAborted()
-      send({ phase: 'preparing' })
-      const stage = await install.stageImage(target, file, release)
-      await install.handoff(target, stage, home)
+      let file, stage
+      async function prepare(delta) {
+        const part = delta ? { ...release.delta, version: release.version } : release
+        const progress = (p) =>
+          send({ ...p, delta, total: part.size, phase: p.verifying ? 'verifying' : 'downloading' })
+        progress({ bytes: 0, speed: 0 })
+        file = await download({ folder, release: part, signal: ctrl.signal, onProgress: progress })
+        ctrl.signal.throwIfAborted()
+        send({ phase: 'preparing', delta })
+        return delta ? install.stageDelta(target, file, release) : install.stageImage(target, file, release)
+      }
+      if (release.delta?.from === current && install.stageDelta) {
+        try {
+          stage = await prepare(true)
+        } catch {
+          ctrl.signal.throwIfAborted()
+          if (file) await fs.promises.unlink(file).catch(() => {})
+        }
+      }
+      if (!stage) stage = await prepare(false)
+      const nonce = await install.handoff(target, stage, home)
       active = true
       send({ phase: 'installing' })
       await fs.promises.unlink(file).catch(() => {})
-      quit()
+      quit(nonce)
     } catch (e) {
       send(
         ctrl.signal.aborted

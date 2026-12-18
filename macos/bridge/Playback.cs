@@ -13,13 +13,19 @@ internal sealed partial class Core
     readonly Dictionary<string, TrackItem> tracks = new();
     readonly Dictionary<string, string> qualities = new();
     readonly AudioQuality[] preference = [AudioQuality.ExHigh, AudioQuality.ExHigh];
+    sealed record ListenCount(int Count,long Timestamp,string Label);
+    readonly Dictionary<string,ListenCount> plays=new();
     readonly List<TrackItem> recent = [];
     void Record(TrackItem track) {
         static bool Same(TrackItem left, TrackItem right) => left.Source == right.Source && left.Source switch {
             MusicSource.QQ when left.ExternalId.Length>0 => left.ExternalId == right.ExternalId,
-            MusicSource.Local => left.LocalFilePath == right.LocalFilePath,
+            MusicSource.Local => left.LocalFilePath == right.LocalFilePath && left.CueFrame==right.CueFrame,
             _ => left.Id == right.Id
         };
+        var id=Key(track);
+        if(!plays.ContainsKey(id) && plays.Count>=10000)plays.Remove(plays.MinBy(x=>x.Value.Timestamp).Key);
+        plays[id]=new(Math.Min(100000000,plays.GetValueOrDefault(id)?.Count??0)+1,
+            DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),qualities.GetValueOrDefault(id,""));
         if(recent.Count>0 && Same(recent[0],track)) return;
         recent.RemoveAll(s => Same(s,track));
         recent.Insert(0, track);
@@ -34,8 +40,18 @@ internal sealed partial class Core
     readonly int[] qualityVersion = new int[2];
     bool resolving, spectrum;
     long lastUpdate;
+    int progressInterval = 25;
+    readonly HashSet<string> matchingOutputs = new();
+    readonly Dictionary<string,double> volumes = new();
+    bool rememberVolume, switchingOutput;
+    // The updater and the replacement process share a random, single-use
+    // receipt. No playback state or account data is passed on the command line.
+    internal Guid? UpgradeExit { get; set; }
+    record Receipt(Guid Nonce, int Route, DateTimeOffset At);
+    Receipt? pendingUpgrade;
     record Snapshot(List<TrackItem> Queue, string? Current, double Position, double Volume,
-        PlayMode Mode, bool Exclusive, AudioQuality[] Quality, string[] LocalHearts, List<TrackItem>? Recent = null, string? Device = null);
+        PlayMode Mode, bool Exclusive, AudioQuality[] Quality, string[] LocalHearts, List<TrackItem>? Recent = null, string? Device = null,
+        string[]? MatchingOutputs = null, bool RememberVolume = false, Dictionary<string,double>? Volumes = null, Dictionary<string,BassOutput.Tone>? Profiles = null, int Crossfade = 0, Dictionary<string,ListenCount>? Plays=null, Receipt? Upgrade=null);
     static string Key(TrackItem t) => $"{(int)t.Source}-{t.Id}";
     static string? CurrentKey(TrackItem? t) => t == null ? null : Key(t);
 
@@ -43,19 +59,22 @@ internal sealed partial class Core
     {
         var key = Key(t);
         tracks[key] = t;
-        return new { key, t.Source, t.IsImported, t.Name, t.Artists, t.ArtistList, t.Album, t.DurationMs, t.Fee,
+        plays.TryGetValue(key,out var info);
+        return new { key, plays=info?.Count??0,lastPlayed=info?.Timestamp??0,quality=info?.Label,
+            cue=t.CueFrame>=0, t.Source, t.IsImported, t.Name, t.Artists, t.ArtistList, t.Album, t.DurationMs, t.Fee,
             cover = t.IsLocal ? "pure-art://cover/" + key : t.CoverUrl,
             liked = hearts.Contains(key), format = t.IsLocal ? Path.GetExtension(t.LocalFilePath).TrimStart('.').ToUpperInvariant() : "" };
     }
     object[] Songs(IEnumerable<TrackItem> input) => input.DistinctBy(Key).Select(Song).ToArray();
     TrackItem SongFor(string key) => tracks[key];
     double Position => resume > 0 && !player.IsCurrentTrackLoaded ? resume : player.ReadProgressPosition().TotalSeconds;
-    void Save()
+    void Save(Receipt? upgrade = null)
     {
         try
         {
+            if (rememberVolume && !switchingOutput) volumes[player.OutputDeviceId]=player.Volume;
             var state = new Snapshot(player.Queue.ToList(), CurrentKey(player.CurrentTrack), Position,
-                player.Volume, player.Mode, player.ExclusiveRequested, preference, hearts.Where(k => k.StartsWith("2-")).ToArray(),recent,player.OutputDeviceId);
+                player.Volume, player.Mode, player.ExclusiveRequested, preference, hearts.Where(k => k.StartsWith("2-")).ToArray(),recent,player.OutputDeviceId,matchingOutputs.ToArray(),rememberVolume,volumes,player.Profiles,player.CrossfadeSeconds,plays,upgrade);
             File.WriteAllText(path + ".tmp", JsonSerializer.Serialize(state, Json));
             File.Move(path + ".tmp", path, true);
         }
@@ -66,9 +85,13 @@ internal sealed partial class Core
     object State()
     {
         var t = player.CurrentTrack;
-        return new { track = t == null ? null : Song(t), playing = player.IsPlaying, resolving,
+        if(loopKey!=null && loopKey!=CurrentKey(t))CancelLoop();
+        if((t==null && stopWhen is "song" or "queue") || (stopWhen=="queue" && player.Mode!=PlayMode.Sequential))CancelStop();
+        return new { tools=ToolsState(), track = t == null ? null : Song(t), playing = player.IsPlaying, resolving,
+            route = player.IsPlaying && !player.ExclusiveRequested && player.OutputDeviceId.Length == 0 ? BassOutput.Resolve("") : 0,
             volume = player.Volume, mode = (int)player.Mode, preferences = preference, position = Position,
             duration = player.IsCurrentTrackLoaded ? player.Duration.TotalSeconds : (t?.DurationMs ?? 0) / 1000d,
+            rememberVolume, matchRate=matchingOutputs.Contains(player.OutputDeviceId),
             exclusive = player.ExclusiveRequested, active = player.ExclusiveActive, device = player.OutputDeviceId, output = player.OutputDescription,
             quality = t == null ? "" : qualities.GetValueOrDefault(Key(t), "") };
     }
@@ -85,11 +108,25 @@ internal sealed partial class Core
                 player.Volume = saved.Volume;
                 player.Mode = saved.Mode;
                 player.RestoreOutputPreference(saved.Exclusive,saved.Device);
+                if(saved.Plays!=null)foreach(var pair in saved.Plays.Take(10000))if(pair.Value!=null)plays[pair.Key]=pair.Value;
+                if(saved.Profiles!=null)
+                    foreach(var (id,tone) in saved.Profiles)
+                        if(tone?.Gains is {Length:10} && tone.Gains.All(n=>n is >= -12 and <=12))player.Profiles[id]=tone;
+                player.CrossfadeSeconds=Math.Clamp(saved.Crossfade,0,12);
+                rememberVolume=saved.RememberVolume;
+                if(saved.Volumes!=null)foreach(var pair in saved.Volumes.Where(v=>v.Value is >=0 and <=1))volumes[pair.Key]=pair.Value;
+                if(saved.MatchingOutputs!=null)matchingOutputs.UnionWith(saved.MatchingOutputs.Where(id=>id?.Length==64));
+                player.MatchRate=matchingOutputs.Contains(player.OutputDeviceId);
                 if (saved.Queue.FirstOrDefault(t => Key(t) == saved.Current) is { } current)
                 {
                     player.SetQueueAndSelect(saved.Queue, current);
-                    resume = saved.Position;
+                    resume = RestoreProgress(saved);
                     Songs(saved.Queue);
+                    if (saved.Upgrade != null)
+                    {
+                        pendingUpgrade = saved.Upgrade;
+                        Save(); // consume on first startup, including rollback or ordinary launch
+                    }
                 }
             }
         }
@@ -103,6 +140,10 @@ internal sealed partial class Core
         };
         player.RequestPlayTrack += t => _ = Play(t);
         player.RequestNextPrefetch += t => _ = Prefetch(t);
+        player.PreventFade=()=>pointA!=null || switchingOutput;
+        player.StopBoundary=AtStopBoundary;
+        player.StopAtEnd=StopAtEnd;
+        player.ListeningTick += TickTools;
         player.ListeningTick += ObserveListening;
         player.ListeningInterrupted += _listening.Interrupt;
         player.TrackFinished += OnTrackFinished;
@@ -110,13 +151,32 @@ internal sealed partial class Core
             StartListening(t, preloaded is { } ready && ready.Key == Key(t) && ready.Version == revision ? ready.Target : null);
             preloaded = null;
             Record(t); Changed(); Save(); };
-        player.OutputFallback += text => { Notice(text); Changed(); Save(); };
+        player.OutputFallback += text => {
+            player.MatchRate=matchingOutputs.Contains(player.OutputDeviceId);
+            Notice(text); Changed(); Save();
+        };
         player.PlaybackError += Notice;
         player.StreamReconnectRequested += (t, pos) => { net.InvalidateSongUrl(t.Id); _ = Play(t, pos.TotalSeconds); };
         player.PositionUpdated += (pos, dur) =>
         {
             long now = Environment.TickCount64;
-            if (now - lastUpdate < 25) return;
+            // Throttle UI messages only. Playback, listening history and gapless
+            // prefetch continue to run on the original player clock.
+            if (background && now - lastCheckpoint >= 30000 && !resolving && !player.IsFadingOut)
+            {
+                lastCheckpoint = now;
+                Checkpoint(pos.TotalSeconds);
+            }
+            if (progressInterval < 0)
+            {
+                if (now - lastUpdate >= 5000)
+                {
+                    lastUpdate = now;
+                    Event("checkpoint", new { position = pos.TotalSeconds });
+                }
+                return;
+            }
+            if (now - lastUpdate < progressInterval) return;
             lastUpdate = now;
             bool measured = spectrum && player.TryGetSpectrum(fft);
             double peak = measured ? Math.Min(1,fft[1]*4) : 0;
@@ -147,10 +207,15 @@ internal sealed partial class Core
         try
         {
             var next = await Resolve(t, loading.Token);
-            if (requested != revision || CurrentKey(player.PeekNextTrack()) != Key(t)) return;
+            if (AtStopBoundary() || requested != revision || CurrentKey(player.PeekNextTrack()) != Key(t)) return;
             qualities[Key(t)] = next.Label;
             preloaded = (Key(t), next.Listener, requested);
-            player.PreloadNextUrl(t, next.Url, next.File, () => requested == Volatile.Read(ref revision));
+            // The file worker has an eight-second deadline. Preserve time
+            // for direct streaming and the configured crossfade after a seek.
+            var prepare = background && saver && !next.File && !t.IsLocal &&
+                player.Duration.TotalSeconds - Position - player.CrossfadeSeconds > 10
+                ? BackgroundAudioBuffer.Prepare(next.Url, net) : null;
+            player.PreloadNextUrl(t, next.Url, next.File, () => requested == Volatile.Read(ref revision), prepare);
         }
         catch { /* a normal playback request will retry */ }
     }
@@ -195,8 +260,8 @@ internal sealed partial class Core
             if (ok)
             {
                 StartListening(t, next.Listener);
-                if (!switching) Record(t);
                 qualities[Key(t)] = next.Label;
+                if (!switching) Record(t);
                 if (next.Label.Contains(" · 补全")) Notice("智能音源补全 · " + next.Label.Split(" · ")[0] + "播放");
             }
             else Notice("音频无法播放，请检查文件格式、权限和输出设备");
@@ -210,7 +275,10 @@ internal sealed partial class Core
         var current = player.CurrentTrack;
         switch (op)
         {
-            case "state": return new { state = State(), queue = Songs(player.Queue), hearts };
+            case "state": return new { state = State(), queue = Songs(player.Queue), hearts, outputRoute = BassOutput.Resolve("") };
+            case "smartLibrary":
+                var indexed=await library.LoadTaggedAsync(default);
+                return Songs(recent.Concat(indexed).Concat(player.Queue));
             case "recent": recentRequest?.Cancel(); return Songs(recent);
             case "cancelRecent": recentRequest?.Cancel(); return true;
             case "skinCodec": return SkinCodec(a.Text);
@@ -240,6 +308,14 @@ internal sealed partial class Core
                 }
                 else if (!player.SelectQueuedTrack(t)) return false;
                 return await Play(t);
+            case "resumeUpgrade":
+                var receipt = pendingUpgrade;
+                pendingUpgrade = null;
+                if (receipt == null || !Guid.TryParseExact(a.Text,"D",out var nonce) || receipt.Nonce != nonce ||
+                    (DateTimeOffset.UtcNow - receipt.At).TotalSeconds is < 0 or > 180 ||
+                    current == null || Key(current) != a.Key || player.IsCurrentTrackLoaded || resolving ||
+                    receipt.Route <= 0 || BassOutput.Resolve(player.OutputDeviceId) != receipt.Route) return false;
+                return await Play(current, resume);
             case "toggle":
                 if (resolving) { Cancel(); player.StopImmediatelyForSwitch(); break; }
                 if (current == null) return false;
@@ -256,13 +332,61 @@ internal sealed partial class Core
                 break;
             case "volume": player.Volume = a.Value; break;
             case "mode": player.Mode = (PlayMode)(((int)player.Mode + 1) % 3); break;
+            case "crossfade":
+                if(a.Value is <0 or >12 || a.Value!=Math.Truncate(a.Value)) throw new UserError("淡化时长须为 0 到 12 秒的整数");
+                player.CrossfadeSeconds=(int)a.Value;
+                Save(); return player.CrossfadeSeconds;
+            case "tone":return new { crossfade=player.CrossfadeSeconds, device=player.OutputDeviceId,tone=player.CurrentTone };
+            case "setTone":
+                if(switchingOutput || a.Key!=player.OutputDeviceId)throw new UserError("设备已切换，请重新打开均衡器");
+                if(a.Keys.Length!=10 || a.Keys.Any(s=>!int.TryParse(s,out var n) || n is < -12 or >12))
+                    throw new UserError("各频段须在 -12 到 12 dB 之间");
+                player.SetTone(new(a.Flag,a.Value==1,a.Keys.Select(int.Parse).ToArray()));
+                Save();return player.CurrentTone;
+            case "playTools":return PlayTools(a);
+            case "audioDetails":
+                return await Task.Run(player.InspectOutput);
+            case "rememberVolume":
+                rememberVolume=a.Flag;
+                if(!rememberVolume)volumes.Clear();
+                Save();Changed();return rememberVolume;
+            case "matchRate":
+                string target=player.OutputDeviceId;
+                if(switchingOutput || target!=a.Key || target.Length==0)throw new UserError("请先选择指定输出设备");
+                if(a.Flag && BassOutput.PTTransport(BassOutput.Resolve(target)) is not (1 or 2 or 3))
+                    throw new UserError("当前设备使用系统采样率。可选择内置、USB 或雷雳输出");
+                if(a.Flag)matchingOutputs.Add(target);else matchingOutputs.Remove(target);
+                player.MatchRate=a.Flag;
+                Save();Changed();return a.Flag;
             case "outputDevices":
                 var outputs = await Task.Run(BassOutput.ListDevices);
                 return new { selected = player.OutputDeviceId, devices = outputs.Select(d=>new { d.Id,d.Name }) };
             case "setOutput":
                 if (a.Key.Length != 0 && (a.Key.Length != 64 || !a.Key.All(Uri.IsHexDigit)))
                     throw new UserError("请从列表选择输出设备");
-                var failure = await Task.Run(() => player.SetOutputDevice(a.Key, out var message) ? "" : message);
+                if(switchingOutput)throw new UserError("正在切换音频输出");
+                if(player.OutputDeviceId==a.Key)return player.OutputDeviceId;
+                switchingOutput=true;
+                string failure;
+                var oldVolume=player.Volume;
+                if(rememberVolume)volumes[player.OutputDeviceId]=oldVolume;
+                player.MatchRate=matchingOutputs.Contains(a.Key);
+                try
+                {
+                    await player.FadeBeforeDeviceChange();
+                    failure = await Task.Run(() => player.SetOutputDevice(a.Key, out var message) ? "" : message);
+                }
+                finally
+                {
+                    // Apply the remembered gain only after the new endpoint opens.
+                    // Preserve mute or a manual volume adjustment during the change.
+                    var level=player.Volume;
+                    if (player.OutputDeviceId==a.Key && rememberVolume && level>0 && level==oldVolume)
+                        level=volumes.GetValueOrDefault(a.Key,Math.Min(0.25,level));
+                    player.FinishDeviceChange(level);
+                    player.MatchRate=matchingOutputs.Contains(player.OutputDeviceId);
+                    switchingOutput=false;
+                }
                 Save();
                 Changed();
                 if (failure.Length > 0) throw new UserError(failure);
@@ -271,7 +395,18 @@ internal sealed partial class Core
                 if (!player.SetExclusive(a.Flag, out var error)) { Changed(); throw new UserError(error); }
                 Save();
                 break;
-            case "spectrum": spectrum = a.Flag; return true;
+            case "backgroundTrim": return TrimBackground();
+            case "spectrum":
+                background = a.Value is < 0 or 100;
+                saver = a.Saver;
+                progressInterval = a.Value switch { < 0 => -1, 100 => 100, 200 => 200, _ => 25 };
+                spectrum = a.Flag && progressInterval == 25;
+                if (progressInterval > 0 && player.IsCurrentTrackLoaded)
+                {
+                    lastUpdate = Environment.TickCount64;
+                    Event("time", new { position = Position, duration = player.Duration.TotalSeconds, peak = 0 });
+                }
+                return true;
             case "quality":
                 if (a.Source is < 0 or > 1 || a.Value is < 0 or > 6) return false;
                 var order = ++qualityVersion[a.Source];
@@ -303,7 +438,11 @@ internal sealed partial class Core
     }
     public void Dispose()
     {
-        Save();
+        CancelStop();
+        // Read the real endpoint and position at exit, after all queued commands.
+        var playing = !resolving && !switchingOutput && player.IsPlaying && player.PlayWhenReady &&
+                      !player.IsFadingOut && player.IsCurrentTrackLoaded;
+        Save(playing && UpgradeExit is Guid nonce ? new Receipt(nonce,player.PlaybackRoute,DateTimeOffset.UtcNow) : null);
         Cancel();
         chorusLookup?.Cancel();
         FlushListeningOnExit();

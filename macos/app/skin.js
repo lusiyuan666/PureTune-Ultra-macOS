@@ -183,6 +183,7 @@ export async function openSkin(onApply, initial = 0) {
           '歌词背景',
           row('底色', 'LyricsMode', { Dark: '深色', Light: '浅色' }) +
             row('效果', 'LyricsBackdrop', {
+              Classic: '经典原版',
               CinematicCover: '封面柔焦',
               Artwork: '专辑图片模糊',
               DominantBlur: '流光',
@@ -293,6 +294,10 @@ export async function openSkin(onApply, initial = 0) {
   }
   function colorValue(k, value) {
     p[k] = value
+    if (k === 'LyricsBackdrop' && value === 'Classic')
+      Object.assign(p, { LyricsMode: 'Dark', LyricsHighlight: 'White' })
+    if (k === 'LyricsMode' && value === 'Light' && p.LyricsBackdrop === 'Classic')
+      p.LyricsBackdrop = 'CinematicCover'
     if (k === 'CustomLyricColor') p.LyricsHighlight = value
     if (k === 'LyricsHighlight' && value.startsWith('#')) p.CustomLyricColor = value
   }
@@ -351,7 +356,7 @@ export async function openSkin(onApply, initial = 0) {
         if (!dialog.open) return
         fonts[k] = el.value
         applyFonts(draft(), resizeLyrics)
-      } else p[k] = el.type === 'checkbox' ? el.checked : el.value
+      } else colorValue(k, el.type === 'checkbox' ? el.checked : el.value)
     } else return
     message('')
     render()

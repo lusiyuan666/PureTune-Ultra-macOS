@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; img-src data:; style-src 'self' 'unsafe-inline'; connect-src 'none';object-src 'none';base-uri 'none'"
+    />
+    <title>PureTune 迷你播放器</title>
+    <link rel="stylesheet" href="mini.css" />
+    <script type="module" src="mini.js"></script>
+  </head>
+  <body data-layout="panel">
+    <div id="haze"></div>
+    <section id="card">
+      <header>
+        <button data-op="close" title="关闭"></button><span>PURETUNE</span
+        ><button data-op="pin" title="置顶"></button
+        ><button data-op="layout" title="切换迷你播放器样式"></button
+        ><button data-op="lyrics" title="沉浸歌词"></button>
+      </header>
+      <div class="record">
+        <button data-op="lyrics" id="cover" title="打开歌词"><img hidden alt="" /></button>
+        <div class="info"><strong>PureTune Ultra</strong><small></small><em></em></div>
+        <button data-op="like" title="喜欢"></button>
+      </div>
+      <div id="line"></div>
+      <div class="clock">
+        <time></time><input id="seek" type="range" step=".01" aria-label="播放进度" /><time></time>
+      </div>
+      <div class="actions">
+        <button data-op="device" title="音频设备"></button><button data-op="previous" title="上一首"></button
+        ><button data-op="toggle" title="播放或暂停"></button><button data-op="next" title="下一首"></button
+        ><button data-op="queue" title="待播清单"></button>
+      </div>
+      <footer>
+        <span></span><input type="range" id="volume" min="0" max="1" step=".01" aria-label="音量" />
+      </footer>
+    </section>
+    <div id="extra" hidden></div>
+    <div role="status" hidden></div>
+  </body>
+</html>

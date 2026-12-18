@@ -3,6 +3,11 @@ import { profile, styleSkin } from './appearance.js'
 const system = matchMedia('(prefers-color-scheme: dark)')
 const reduced = matchMedia('(prefers-reduced-motion: reduce)')
 const root = document.documentElement
+const still = () =>
+  reduced.matches ||
+  document.hidden ||
+  root.classList.contains('energySaver') ||
+  ['idle', 'caption'].includes(root.dataset.render)
 let lastTheme,
   current,
   preferences,
@@ -31,7 +36,34 @@ export function applyTheme(cfg, track) {
 system.addEventListener('change', () => {
   if (preferences) paintCover(current, preferences)
 })
+const lastSurface = new WeakMap()
+// Detach the compositor clocks while occluded. Keep only their phase,
+// including the reverse half of each alternate animation.
+const phases = new Map()
+export function renderMode(mode) {
+  const from = root.dataset.render
+  if (from === mode) return
+  const hosts = { home: ['#backdrop'], lyrics: ['#ambient', '#aurora'] }
+  const drift = (id) =>
+    $(id)
+      .getAnimations()
+      .find((a) => ['albumDrift', 'drift'].includes(a.animationName))
+  for (const id of hosts[from] || []) {
+    const time = drift(id)?.currentTime
+    if (time != null) phases.set(id, time)
+  }
+  root.dataset.render = mode
+  for (const id of hosts[mode] || []) {
+    if (!phases.has(id)) continue
+    const animation = drift(id)
+    if (animation) animation.currentTime = phases.get(id)
+    phases.delete(id)
+  }
+}
+let previousPalette
 function blend(host, surface, duration) {
+  if (lastSurface.get(host) === surface && host.childElementCount) return
+  lastSurface.set(host, surface)
   if (!surface) {
     host.replaceChildren()
     return
@@ -40,7 +72,7 @@ function blend(host, surface, duration) {
   layer.className = 'surface'
   layer.style.backgroundImage = `url("${surface}")`
   host.append(layer)
-  if (reduced.matches) {
+  if (still()) {
     host.replaceChildren(layer)
     return
   }
@@ -82,7 +114,8 @@ export async function paintCover(track, cfg) {
   const p = value?.palette
   // Cross-fade the old gradient on its own layer. Animating inherited custom
   // properties on :root invalidated the full library on every animation frame.
-  if (!reduced.matches && !document.hidden) {
+  const paletteKey = JSON.stringify([light, cfg.palette, p])
+  if (!still() && paletteKey !== previousPalette) {
     const previous = document.createElement('div')
     previous.className = 'surface'
     previous.style.background = getComputedStyle(document.body).background
@@ -90,6 +123,7 @@ export async function paintCover(track, cfg) {
     const fade = previous.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 460, easing: 'ease-out' })
     fade.onfinish = fade.oncancel = () => previous.remove()
   }
+  previousPalette = paletteKey
   root.classList.toggle('painted', !!p)
   out.dataset.track = p ? track.key : ''
   const colors = ['primary', 'secondary', 'accent', 'deepBase']
@@ -145,3 +179,29 @@ export async function paintCover(track, cfg) {
   if (mini) mini.style.backgroundImage = out.lastElementChild?.style.backgroundImage || 'none'
   if (preview) preview.style.backgroundImage = scene.lastElementChild?.style.backgroundImage || 'none'
 }
+
+// One static, monochrome sample per physical pixel, including scaled displays.
+// No timers or canvas work while playing. Refresh only on display scale changes.
+function grain() {
+  const size = 128
+  const tile = document.createElement('canvas')
+  tile.width = tile.height = size
+  const ctx = tile.getContext('2d')
+  const pixels = ctx.createImageData(size, size)
+  let seed = 2026
+  for (let i = 0; i < pixels.data.length; i += 4) {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
+    pixels.data.fill(seed >>> 24, i, i + 3)
+    pixels.data[i + 3] = 255
+  }
+  ctx.putImageData(pixels, 0, 0)
+  root.style.setProperty('--fine-grain', 'url(' + tile.toDataURL() + ')')
+  function scale() {
+    root.style.setProperty('--grain-size', size / devicePixelRatio + 'px')
+    matchMedia('(resolution: ' + devicePixelRatio + 'dppx)').addEventListener('change', scale, {
+      once: true,
+    })
+  }
+  scale()
+}
+grain()

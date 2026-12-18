@@ -25,7 +25,7 @@ internal sealed partial class Core
     long AlbumId(string key) => albums.TryGetValue(key,out var item) ? item.Id : SongFor(key).AlbumId;
     readonly SemaphoreSlim artGate = new(3);
     string? qrKey;
-    CancellationTokenSource? lyricRequest;
+    CancellationTokenSource? lyricRequest, commentRequest;
     static bool Likes(PlaylistItem list) => list.IsMine && (list.Source == MusicSource.QQ
         ? list.ExternalKind == 201 || list.ExternalId == "liked" : list.ExternalKind == 5);
     object[] Lists(IEnumerable<PlaylistItem> items, string? account = null) => items.Select(p =>
@@ -68,10 +68,20 @@ internal sealed partial class Core
                     var surface = LiquidGlassService.GenerateSurface(pixels, palette, a.Flag, a.To);
                     Color? ink = null;
                     var dominant = AlbumBackdrops.SampleArtwork(Convert.FromBase64String(a.Key), out ink);
-                    var image = a.Keys.Length == 1 ? AlbumBackdrops.Create(Convert.FromBase64String(a.Keys[0]),
-                        a.Source == 0, a.Value == 1) : null;
+                    var square = a.Keys.Length == 1 ? Convert.FromBase64String(a.Keys[0]) : null;
+                    var image = square == null ? null : a.Source == 2 ? AlbumBackdrops.Classic(square)
+                        : AlbumBackdrops.Create(square, a.Source == 0, a.Value == 1);
                     return new { palette, surface, image, dominant, ink };
                 });
+            case "tagCopy":
+                var original=SongFor(a.Key);
+                await Task.Run(()=>WriteTaggedCopy(original,a.To,a.Keys),ct);
+                var copied=await library.ImportAsync([a.To],false);
+                return copied.AddedCount==1;
+            case "cue":
+                var parsed=await Task.Run(()=>ParseCue(a.Text),ct);
+                var cue=await library.AddCueAsync(parsed,ct);
+                return new {cue.AddedCount,cue.DuplicateCount,cue.SkippedCount};
             case "import":
                 var added = await library.ImportAsync(a.Keys, true);
                 return new { added.AddedCount, added.DuplicateCount, added.SkippedCount,
@@ -84,7 +94,7 @@ internal sealed partial class Core
                 return new { songs, groups = groups.Select(g => new { g.Name, g.Subtitle, g.Detail, keys = g.Songs.Select(Key) }) };
             case "forget":
                 if (a.Flag) await library.ClearAsync();
-                else await library.RemoveManyAsync(a.Keys.Select(SongFor).Where(t => t.IsLocal).Select(t => t.LocalFilePath));
+                else await library.RemoveTracks(a.Keys.Select(SongFor).Where(t => t.IsLocal));
                 if (a.Flag) hearts.RemoveWhere(key => key.StartsWith("2-"));
                 else foreach (var key in a.Keys) if (key.StartsWith("2-")) hearts.Remove(key);
                 Save();
@@ -96,6 +106,20 @@ internal sealed partial class Core
                 try { return await Task.Run(() => LocalArtwork.ReadPictures(localSong.CoverUrl).FirstOrDefault()); }
                 finally { artGate.Release(); }
             case "reveal": return SongFor(a.Key).LocalFilePath;
+            case "cancelComments":
+                commentRequest?.Cancel();
+                return null;
+            case "comments":
+                commentRequest?.Cancel();
+                var song = SongFor(a.Key);
+                if (song.IsLocal || a.Value != Math.Truncate(a.Value))
+                    throw new ArgumentException("仅支持平台歌曲的评论");
+                using (var request = new CancellationTokenSource(TimeSpan.FromSeconds(12)))
+                {
+                    commentRequest = request;
+                    try { return await new SongComments(qq).ReadAsync(song, checked((int)a.Value), request.Token); }
+                    finally { if (commentRequest == request) commentRequest = null; }
+                }
             case "lyricQuery": return LocalLyricsMatcher.Query(SongFor(a.Key));
             case "lyrics":
                 var t = SongFor(a.Key);

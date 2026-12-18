@@ -129,6 +129,17 @@ internal sealed class LocalLyricsMatcher(QQMusicApiClient qq, NeteaseApiClient n
                 new(lines, t.Source == MusicSource.QQ ? "QQ 音乐 · 原版" : "网易云音乐 · 原版");
         }
         var sidecar = await ReadSidecarAsync(t.LocalFilePath, ct).ConfigureAwait(false);
+#if PURETUNE_MAC
+        if(t.CueFrame>=0)
+        {
+            var start=TimeSpan.FromSeconds(t.CueFrame/75d);
+            var end=t.CueEnd>0?TimeSpan.FromSeconds(t.CueEnd/75d):TimeSpan.MaxValue;
+            sidecar=sidecar.Where(line=>line.Time>=start && line.Time<end)
+                .Select(line=>new LyricLine{Time=line.Time-start,Text=line.Text,Translation=line.Translation,
+                    Romanization=line.Romanization,Words=line.Words.Select(word=>word with
+                        {StartMs=Math.Max(0,word.StartMs-(int)start.TotalMilliseconds)}).ToList()}).ToList();
+        }
+#endif
         if (sidecar.Count > 0) return new(sidecar, "同名 LRC");
         if (saved != null) return saved;
         string query = Query(t);

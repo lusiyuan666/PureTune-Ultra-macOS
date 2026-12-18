@@ -76,6 +76,8 @@ async function run() {
       await wait(690)
       const idle = await metrics()
       console.log(label, JSON.stringify({ active, idle }))
+      assert.equal(active.w, idle.w)
+      assert.equal(active.h, idle.h)
       for (const k of ['y', 'title', 'artist']) near(idle[k] - active[k], 44, k)
       near(idle.lyrics, active.lyrics, 'lyrics')
       near(idle.transport, active.transport, 'transport')
@@ -105,11 +107,27 @@ async function run() {
     await click('coverFocus')
     await measure('wide-focus')
     await click('coverFocus')
+    // The renderer updates its button optimistically. Do not compare windowed
+    // coordinates against a later, fullscreen idle frame.
+    const ready = async (want) => {
+      for (let i = 0; i < 60; i++) {
+        const [native, simple] = await win.evaluate((win) => [win.isFullScreen(), win.isSimpleFullScreen()])
+        if (!want && !native && !simple) return
+        if (want && (native || (simple && process.env.TEST_INACTIVE_SPACE === '1'))) {
+          console.log('immersive window', simple ? 'simple fullscreen' : 'native fullscreen')
+          return
+        }
+        await wait(140)
+      }
+      assert.fail('The window failed to reach the requested fullscreen state')
+    }
     await click('full')
+    await ready(true)
     await w.waitForFunction(async () => (await import('./player.js')).ctx.full)
     await wait(800)
     await measure('fullscreen')
     await click('full')
+    await ready(false)
     await w.waitForFunction(async () => !(await import('./player.js')).ctx.full)
     await wait(650)
     await click('queue')

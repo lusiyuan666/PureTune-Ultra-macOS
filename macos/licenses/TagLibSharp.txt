@@ -1,0 +1,4 @@
+TagLibSharp 2.3.0, Brian Nickel, Gabriel Burt, Stephen Shaw and contributors.
+Unmodified dynamically linked library under LGPL-2.1-only.
+Source and build instructions at https://github.com/mono/taglib-sharp/tree/TaglibSharp-2.3.0.0
+https://www.nuget.org/packages/TagLibSharp/2.3.0
