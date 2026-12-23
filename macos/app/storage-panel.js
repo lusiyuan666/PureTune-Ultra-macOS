@@ -1,5 +1,5 @@
 import { $, btn, modal, rpc, toast } from './ui-kit.js'
-import { cfg, save, captionOptions } from './player.js'
+import { cfg, ctx, save, captionOptions, applySweep } from './player.js'
 const op = (action, extra) => rpc('maintenance', { action, ...extra })
 const mb = (bytes) => (bytes / 1048576).toFixed(1) + ' MB'
 export async function storage(action, key, refresh) {
@@ -41,7 +41,8 @@ export async function storage(action, key, refresh) {
     if (
       await op('export', {
         values: {
-          theme,
+          theme, sweep:cfg.sweep, songSweep:cfg.songSweep, hiddenNav:cfg.hiddenNav,
+          profile:ctx.runtime?.profile,presentation:ctx.runtime?.presentation,
           skin: skin || null,
           palette,
           glass,
@@ -50,6 +51,8 @@ export async function storage(action, key, refresh) {
           captionStyle,
           captionOpacity,
           captionSize,
+          classicCaptionSize: cfg.classicCaptionSize,
+          immersiveCaptionSize: cfg.immersiveCaptionSize,
           fps,
           delay,
           size,
@@ -105,8 +108,17 @@ export async function storage(action, key, refresh) {
         throw e
       }
     }
+    if(prefs.songSweep)prefs.songSweep={...prefs.songSweep,...cfg.songSweep}
     if (prefs.offset) prefs.offset = { ...prefs.offset, ...cfg.offset }
+    for(const key of ['profile','presentation']){
+      if(prefs[key]){
+        ctx.runtime=await rpc('runtimeOption',{key,text:prefs[key]})
+        delete prefs[key]
+      }
+    }
     Object.assign(cfg, prefs)
+    if(ctx.runtime)cfg.backgroundSaver=ctx.runtime.profile!=='Extreme'
+    applySweep()
     save()
     close()
     refresh()
@@ -159,7 +171,7 @@ export async function storage(action, key, refresh) {
       row('web', '网页', [64, 128, 256, 512]) +
       row('covers', '封面', [4, 8, 12, 24]) +
       row('lyrics', '歌词', [16, 32, 64, 128]) +
-      '<p>网页限额在下次启动时生效。封面按最近使用淘汰。歌词优先清除较旧的自动缓存，手动匹配受保护，可能超过限额。</p><header><small role="status">' +
+      '<p>网页限额在下次启动时生效。封面限额适用于内存，磁盘已用 '+mb(state.coverDisk||0)+'，超过 128 MB 或 260 张时清理较早的图片。歌词优先清除较旧的自动缓存，手动匹配受保护，可能超过限额。</p><header><small role="status">' +
       (action === 'applyLimit' ? '已保存限额' : '') +
       '</small><em></em>' +
       btn('applyLimit', '', '保存限额', '保存限额', 'accent') +

@@ -7,11 +7,13 @@
     <DefineConstants>$(DefineConstants);PURETUNE_MAC</DefineConstants>
     <Root>../../CloudLitePlayer</Root>
     <S>$(Root)/Services</S>
-    <Version>1.3.1</Version>
+    <Version>1.3.2</Version>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="$(Root)/Models/*.cs" />
+    <Compile Include="$(S)/CloudLyrics.cs;$(S)/DevicePlaylistStore.cs;$(S)/LocalLocations.cs;$(S)/LrcParser.Netease.cs;$(S)/TextLimits.cs;$(S)/ReadFallback.cs;$(S)/QqMediaCheck.cs"/>
+    <Compile Include="$(S)/FreeListen*.cs;$(S)/FreeSnapshotStore.cs;$(S)/ListenProbe.cs;$(S)/PublicSongFile.cs;$(S)/SongCacheBatch.cs;$(S)/SongFileStore*.cs"/>
     <Compile Include="$(S)/AppPaths.cs;$(S)/DiagnosticLogger.cs;$(S)/PlaybackPreparation.cs;$(S)/AudioPlayerService.cs;$(S)/BassGaplessEngine.cs"/>
     <Compile Include="$(S)/CrossPlaylistStore.cs;$(S)/CrossPlaylistBackup.cs;$(S)/ChorusLocator.cs;$(S)/SavedTrackSnapshot.cs;$(S)/RecordingMatcher.cs"/>
     <Compile Include="$(S)/ListeningSession.cs;$(S)/AppearanceProfile.cs;$(S)/ColorExtractor.cs;$(S)/LiquidGlassService.cs"/>

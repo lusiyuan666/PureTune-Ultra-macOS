@@ -1,3 +1,4 @@
+const waitForResult = require('./wait-for-result.cjs')
 const assert = require('node:assert/strict')
 const fixture = require('./playback-fixture.cjs')
 fixture(async ({ w, rpc, click, wait }) => {
@@ -17,7 +18,7 @@ fixture(async ({ w, rpc, click, wait }) => {
   await w.evaluate(() => document.querySelector('.gear').click())
   const pref = w.locator('[data-opt=rememberVolume]')
   await pref.check()
-  await w.waitForFunction(async () => (await window.pure.invoke('state')).state.rememberVolume)
+  await waitForResult(w, async () => (await window.pure.invoke('state')).state.rememberVolume)
   const devices = await rpc('outputDevices')
   await assert.rejects(rpc('matchRate', { key: '', flag: true }), /指定输出设备/)
   await rpc('toggle')

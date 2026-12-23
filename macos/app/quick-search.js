@@ -12,16 +12,19 @@ export function settingsSearch(main) {
   input.oninput = () => {
     const query = normalize(input.value)
     for (const h of headers) {
-      const panel = h.nextElementSibling
-      if (!panel) continue
-      const keep = normalize(h.textContent + ' ' + panel.textContent).includes(query)
-      h.hidden = panel.hidden = !keep
+      const panels=[]
+      for(let node=h.nextElementSibling;node && node.tagName!=='H3';node=node.nextElementSibling)
+        panels.push(node)
+      const keep = !query || normalize([h,...panels].map(n=>n.textContent).join(' ')).includes(query)
+      h.hidden=!keep
+      for(const panel of panels)panel.hidden=!keep
     }
   }
 }
 export function quickSearch({ action, go, pages }) {
+  // A native menu shortcut can bypass the active dialog's key handler.
+  if ($('dialog[open]')) return
   const dialog = $('dialog')
-  if (dialog.open) return
   modal(
     '<section id="quick"><header>' +
       icon('Search', 21) +
@@ -198,7 +201,9 @@ export function quickSearch({ action, go, pages }) {
   }
   input.oncompositionend = changed
   input.onkeydown = guard(async (e) => {
-    if (e.isComposing) return
+    // A closed dialog can retain input focus until its queued close event.
+    // Let a new shortcut reach the window, without playing the stale result.
+    if (!dialog.open || !input.isConnected || e.isComposing) return
     e.stopPropagation()
     if (e.key === 'Enter') {
       e.preventDefault()

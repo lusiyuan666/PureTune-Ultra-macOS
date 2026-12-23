@@ -1,3 +1,4 @@
+const waitForResult = require('./wait-for-result.cjs')
 const assert = require('node:assert/strict')
 const fixture = require('./playback-fixture.cjs')
 fixture(async ({ w, rpc, click, wait }) => {
@@ -6,9 +7,9 @@ fixture(async ({ w, rpc, click, wait }) => {
   await w.locator('#tone').waitFor()
   assert.equal(await w.locator('#tone input[type=range]').count(), 10)
   await w.locator('#tone header select').selectOption({ label: '人声' })
-  await w.waitForFunction(async () => (await window.pure.invoke('tone')).tone.enabled)
+  await waitForResult(w, async () => (await window.pure.invoke('tone')).tone.enabled)
   await w.locator('#autoLevel').check()
-  await w.waitForFunction(async () => (await window.pure.invoke('tone')).tone.level)
+  await waitForResult(w, async () => (await window.pure.invoke('tone')).tone.level)
   const device = (await rpc('tone')).device
   assert.equal((await rpc('audioDetails')).tone.gains[5], 3)
   await assert.rejects(rpc('setTone', { key: device, keys: Array(10).fill('50') }), /频段/)

@@ -60,6 +60,7 @@ async function run() {
     const keys = (await call('local')).songs.sort((a, b) => a.name.localeCompare(b.name)).map((t) => t.key)
     assert.equal(keys.length, 3)
     const select = (n) => call('select', { key: keys[n], keys })
+    const finishTrace = process.env.TRACE_LYRICS === '1' ? await require('./lyric-transfer.cjs')(w) : null
     await select(0)
     if (process.env.LYRIC_MOTION)
       await w.evaluate(async (motion) => {
@@ -70,6 +71,7 @@ async function run() {
     await click('lyrics')
     await w.locator('.line.active').waitFor()
     await w.waitForTimeout(520)
+    if (finishTrace) await finishTrace()
     const stats = await w.evaluate(async () => {
       const times = [],
         seen = new Set()

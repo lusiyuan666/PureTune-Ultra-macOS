@@ -37,6 +37,7 @@ internal static class CrossChecks
     internal sealed class PlaylistReply(int kind = 0, bool retainOld = false, bool missingDetail = false) : HttpMessageHandler
     {
         public int Writes;
+        public long PlaylistId = 17;
         public Action? Read;
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
@@ -51,7 +52,7 @@ internal static class CrossChecks
             }
             var body = JsonSerializer.Serialize(new { code = 200, playlist = new
             {
-                id = 17, userId = 45, specialType = kind, trackCount = ids.Length,
+                id = PlaylistId, userId = 45, specialType = kind, trackCount = ids.Length,
                 trackIds = ids.Select(id => new { id })
             }});
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) });

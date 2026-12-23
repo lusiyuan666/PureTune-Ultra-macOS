@@ -14,11 +14,27 @@ public enum AudioQuality
     Lossless,
     HiRes,
     Spatial,
-    Master
+    Master,
+    // Append only. Old settings persist numeric quality IDs.
+    Sky,
+    Dolby,
+    // QQ's independent stereo preference. Never send it as a NetEase API level.
+    QqPremium
 }
 
 public static class AudioQualityExtensions
 {
+    // QQ merged its old preference into Master. Netease's separate HR level keeps its ID.
+    internal static AudioQuality ForQqPreference(this AudioQuality q) => q switch
+    {
+        AudioQuality.HiRes => AudioQuality.Master,
+        AudioQuality.Higher or AudioQuality.Sky or AudioQuality.Dolby => AudioQuality.ExHigh,
+        _ => Enum.IsDefined(q) ? q : AudioQuality.ExHigh
+    };
+
+    internal static bool IncludesStream(this AudioQuality preference, MusicSource source, AudioQuality? actual) =>
+        preference == actual && (source == MusicSource.QQ || preference != AudioQuality.QqPremium);
+
     public static string ToApiLevel(this AudioQuality q) => q switch
     {
         AudioQuality.Standard => "standard",
@@ -27,6 +43,8 @@ public static class AudioQualityExtensions
         AudioQuality.Lossless => "lossless",
         AudioQuality.HiRes => "hires",
         AudioQuality.Spatial => "jyeffect",
+        AudioQuality.Sky => "sky",
+        AudioQuality.Dolby => "dolby",
         AudioQuality.Master => "jymaster",
         _ => "exhigh"
     };
@@ -34,7 +52,9 @@ public static class AudioQualityExtensions
     public static AudioQuality? FromApiLevel(string? level) => (level ?? string.Empty).ToLowerInvariant() switch
     {
         "jymaster" => AudioQuality.Master,
-        "jyeffect" or "sky" or "dolby" => AudioQuality.Spatial,
+        "jyeffect" => AudioQuality.Spatial,
+        "sky" => AudioQuality.Sky,
+        "dolby" => AudioQuality.Dolby,
         "hires" => AudioQuality.HiRes,
         "lossless" => AudioQuality.Lossless,
         "exhigh" => AudioQuality.ExHigh,
@@ -49,7 +69,8 @@ public static class AudioQualityExtensions
         {
             return q switch
             {
-                AudioQuality.Master => "臻品母带 2.0",
+                AudioQuality.Master => "臻品母带",
+                AudioQuality.QqPremium => "臻品音质",
                 AudioQuality.Spatial => "臻品全景声",
                 AudioQuality.HiRes => "Hi-Res 品质",
                 AudioQuality.Lossless => "SQ 无损",
@@ -63,7 +84,9 @@ public static class AudioQualityExtensions
         {
             AudioQuality.Master => "超清母带",
             AudioQuality.Spatial => "高清臻音",
-            AudioQuality.HiRes => "Hi-Res",
+            AudioQuality.Sky => "沉浸环绕声",
+            AudioQuality.Dolby => "臻音全景",
+            AudioQuality.HiRes => "HR 高解析无损",
             AudioQuality.Lossless => "无损",
             AudioQuality.ExHigh => "极高",
             AudioQuality.Higher => "较高",
@@ -81,7 +104,9 @@ public static class AudioQualityExtensions
         {
             AudioQuality.Master => "超清母带",
             AudioQuality.Spatial => "高清臻音",
-            AudioQuality.HiRes => "Hi-Res",
+            AudioQuality.Sky => "沉浸环绕声",
+            AudioQuality.Dolby => "臻音全景",
+            AudioQuality.HiRes => "HR 高解析无损",
             AudioQuality.Lossless => "无损音质",
             AudioQuality.ExHigh => "极高音质",
             AudioQuality.Higher => "较高音质",
@@ -116,32 +141,24 @@ public class ArtistRef
     public bool IsLocal { get; set; }
 }
 
-/// <summary>听歌统计页里"最常听"的一行。</summary>
-public class StatsRankRow
-{
-    public string Rank { get; set; } = string.Empty;
-    public string Name { get; set; } = string.Empty;
-    public string Artists { get; set; } = string.Empty;
-    public string CountText { get; set; } = string.Empty;
-    public string CoverUrl { get; set; } = string.Empty;
-    public TrackItem? Track { get; set; }
-}
-
-/// <summary>听歌统计页里"好友日榜"的一行。</summary>
-public class StatsFriendRow
-{
-    public string Rank { get; set; } = string.Empty;
-    public string Nickname { get; set; } = string.Empty;
-    public string DurationText { get; set; } = string.Empty;
-}
-
 public class TrackItem : INotifyPropertyChanged
 {
+    [System.Text.Json.Serialization.JsonInclude]
+    internal bool OfflineOnly { get; init; }
+    public long CloudSongId { get; set; }
+    public long CloudOwnerId { get; set; }
     public long Id { get; set; }
     /// <summary>曲目来源；Id 与 ExternalId 都只在各自来源内唯一。</summary>
     public MusicSource Source { get; set; } = MusicSource.Netease;
     /// <summary>本地歌曲的原文件绝对路径；导入只建立索引，不复制音频。</summary>
-    public string LocalFilePath { get; set; } = string.Empty;
+    [System.Text.Json.Serialization.JsonInclude, System.Text.Json.Serialization.JsonPropertyName("localFilePath")]
+    internal string LocalReference { get; private set; } = "";
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string LocalFilePath
+    {
+        get => IsLocal ? Services.LocalLocations.Resolve(LocalReference) : LocalReference;
+        set { LocalReference = value ?? ""; _localArtwork = null; }
+    }
 #if PURETUNE_MAC
     public int CueFrame {get;set;} = -1;
     public int CueEnd {get;set;}
@@ -188,12 +205,21 @@ public class TrackItem : INotifyPropertyChanged
     public long AlbumId { get; set; }
     public string Album { get; set; } = string.Empty;
     private string? _localArtwork;
+    private int _localCoverGeneration;
     private string _coverUrl = string.Empty;
     public string CoverUrl
     {
-        get => IsLocal && !string.IsNullOrWhiteSpace(LocalFilePath)
-            ? _localArtwork ??= Services.LocalArtwork.Register(LocalFilePath, Id)
-            : _coverUrl;
+        get
+        {
+            if (!IsLocal || string.IsNullOrWhiteSpace(LocalReference)) return _coverUrl;
+            var generation = Services.LocalArtwork.Generation;
+            if (_localArtwork == null || _localCoverGeneration != generation)
+            {
+                _localArtwork = Services.LocalArtwork.Register(LocalReference, Id);
+                _localCoverGeneration = generation;
+            }
+            return _localArtwork;
+        }
         set
         {
             if (_coverUrl != value)
@@ -212,6 +238,10 @@ public class TrackItem : INotifyPropertyChanged
                 ? CoverUrl
                 : $"{CoverUrl}{(CoverUrl.Contains('?') ? "&" : "?")}param=80y80");
     public long DurationMs { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public int ReportedTiers { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public int HiResSampleRate { get; set; }
     public int Fee { get; set; }
     public int Index { get; set; }
     public string IndexText => Index > 0 ? Index.ToString("D2") : string.Empty;
@@ -377,6 +407,8 @@ public class UserProfile
     public string Nickname { get; set; } = string.Empty;
     public string AvatarUrl { get; set; } = string.Empty;
     public int VipType { get; set; }
+    // Only a fresh, explicit membership response can authorize automatic listening reminders.
+    internal bool MembershipKnown { get; set; }
     public bool IsLoggedIn => UserId > 0;
 }
 
@@ -388,6 +420,7 @@ public class LyricLine : INotifyPropertyChanged
     public TimeSpan Time { get; set; }
     public string Text { get; set; } = string.Empty;
     public IReadOnlyList<LyricWord> Words { get; init; } = [];
+    internal bool IsCredit { get; init; }
     public string Translation { get; set; } = string.Empty;
     public bool HasTranslation => !string.IsNullOrWhiteSpace(Translation);
 

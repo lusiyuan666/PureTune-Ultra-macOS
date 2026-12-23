@@ -59,11 +59,27 @@ function manager({
   let job = null,
     candidate = null,
     active = false,
-    started = false
+    shuttingDown = false,
+    startupTimer
   let state = { phase: 'idle' }
+  // Record only allowlisted stage names. Network responses, URLs and error
+  // messages must not enter a diagnostic export.
+  const steps = { stable: [], beta: [] }
+  const allowedSteps = new Set([
+    'releases',
+    'stable-mirror',
+    'beta-feed',
+    'limited',
+    'cooldown',
+    'verify-stable',
+    'verify-beta',
+    'signed-stable',
+    'signed-beta',
+  ])
   const view = () => ({
     ...state,
     channel: prefs.channel,
+    steps: steps[prefs.channel].slice(),
     current,
     automatic: prefs.automatic,
     checked: prefs[prefs.channel].checked,
@@ -81,6 +97,7 @@ function manager({
     const previous = Math.max(s.checked, s.attempted)
     const age = now() - previous
     if (
+      shuttingDown ||
       job ||
       active ||
       (auto &&
@@ -92,13 +109,17 @@ function manager({
       return
     const ctrl = (job = new AbortController())
     candidate = null
+    steps[c] = []
     send({ phase: 'checking' })
     try {
       if (auto) {
         s.attempted = now()
         save()
       }
-      const r = await lookup(c, ctrl.signal, current)
+      const r = await lookup(c, ctrl.signal, current, (step) => {
+        if (job === ctrl && !ctrl.signal.aborted && steps[c].length < 16 && allowedSteps.has(step))
+          steps[c].push(step)
+      })
       ctrl.signal.throwIfAborted()
       const newer = feed.compare(r.version, current) > 0
       s.checked = now()
@@ -115,6 +136,7 @@ function manager({
           ? { phase: 'idle' }
           : {
               phase: 'error',
+              failureStage: state.phase,
               error: e instanceof feed.UpdateError ? e.message : '无法检查更新，请确认网络连接后重试。',
             },
       )
@@ -123,7 +145,15 @@ function manager({
     }
   }
   async function upgrade() {
-    if (job || active || !candidate || !target || feed.compare(candidate.version, current) <= 0) return
+    if (
+      shuttingDown ||
+      job ||
+      active ||
+      !candidate ||
+      !target ||
+      feed.compare(candidate.version, current) <= 0
+    )
+      return
     const release = candidate
     const ctrl = (job = new AbortController())
     send({ phase: 'downloading', bytes: 0, speed: 0 })
@@ -161,6 +191,7 @@ function manager({
           ? { phase: 'paused' }
           : {
               phase: 'error',
+              failureStage: state.phase,
               error: e instanceof feed.UpdateError ? e.message : '下载未完成，请检查网络或磁盘空间后继续。',
             },
       )
@@ -213,12 +244,13 @@ function manager({
     upgrade,
     view,
     start() {
-      if (started) return
-      started = true
-      setTimeout(() => check(true), 3000).unref()
+      if (startupTimer || shuttingDown) return
+      startupTimer = setTimeout(() => check(true), 3000).unref()
     },
     closing() {
       if (state.phase === 'preparing') return false
+      shuttingDown = true
+      clearTimeout(startupTimer)
       if (!active) job?.abort()
       return true
     },

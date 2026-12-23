@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' pure-art:; img-src 'self' data: pure-art: https:; object-src 'none'; base-uri 'none'; form-action 'none'"
+      content="default-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' pure-art:; img-src 'self' data: blob: pure-art: https:; object-src 'none'; base-uri 'none'; form-action 'none'"
     />
     <meta name="referrer" content="no-referrer" />
     <title>PureTune Ultra</title>
@@ -15,6 +15,7 @@
     <link rel="stylesheet" href="library.css" />
     <link rel="stylesheet" href="skin.css" />
     <link rel="stylesheet" href="comments.css" />
+    <link rel="stylesheet" href="sync.css" />
     <script type="module" src="ui.js"></script>
   </head>
   <body>
@@ -23,9 +24,9 @@
     <div id="shell">
       <aside class="glass">
         <div id="mac"><div id="tools"></div></div>
-        <div class="brand" data-act="nav:home" title="返回主页">
+        <button type="button" class="brand" data-act="nav:home" title="返回主页" aria-label="返回主页">
           <img src="generated/brand.png" alt="" /><strong>PureTune</strong><small>ULTRA</small>
-        </div>
+        </button>
         <div id="find" class="glass">
           <input id="query" type="search" autocomplete="off" aria-label="搜索音乐" placeholder="搜索" />
         </div>
@@ -33,9 +34,11 @@
           <nav id="nav" aria-label="音乐导航"></nav>
           <div id="playlists"></div>
         </div>
+        <button id="transferDock" class="glass" hidden data-act="manageOffline" aria-live="polite"><span></span></button>
         <footer id="account"></footer>
       </aside>
       <main tabindex="-1"></main>
+      <section id="freeNotice" class="glass" hidden role="status" aria-live="polite"></section>
       <div role="group" aria-label="播放控制" id="player" class="glass"></div>
       <button data-act="skins" class="shirt glass" title="外观与个性化" aria-label="外观与个性化"></button>
       <button data-act="settings" class="gear glass" title="设置 ⌘,"></button>
@@ -49,9 +52,16 @@
       <div id="lyricTools"></div>
       <div class="focus">
         <div id="left">
-          <div id="large" data-act="coverFocus" tabindex="0" role="button" aria-label="切换纯享封面"></div>
-          <div id="meta"></div>
-          <div id="lyricQueue"></div>
+          <div id="songStage">
+            <div id="coverSlot">
+              <div id="large" data-act="coverFocus" tabindex="0" role="button" aria-label="切换纯享封面"></div>
+            </div>
+            <div id="meta"></div>
+            <div id="queuePanel" inert>
+              <div id="queueTrack"><b></b><small></small></div>
+              <div id="lyricQueue"></div>
+            </div>
+          </div>
           <div id="transport"></div>
         </div>
         <div id="rolling" role="region" aria-label="歌词"><div id="lines"></div></div>
@@ -60,6 +70,7 @@
       <div id="spectrum" aria-hidden="true"></div>
     </section>
     <div id="batch" role="group" aria-label="批量操作" class="glass" hidden></div>
+    <section id="qualityMenu" class="glass" aria-label="音质选择" hidden inert></section>
     <div id="popup" class="glass" hidden></div>
     <dialog></dialog>
     <div id="toast" role="status"></div>

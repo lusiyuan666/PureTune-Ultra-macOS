@@ -1,3 +1,4 @@
+const waitForResult = require('./wait-for-result.cjs')
 // Playwright replaces only the isolated instance's IPC handler. No personal account or cloud write.
 const { _electron } = require('playwright')
 const assert = require('node:assert/strict')
@@ -100,7 +101,7 @@ async function run() {
       }, source)
     await set(0)
     await w.locator('#player [data-act="comments"]').click()
-    await w.waitForFunction(async () => (await window.pure.invoke('events')).length === 1)
+    await waitForResult(w, async () => (await window.pure.invoke('events')).length === 1)
     await set(1)
     await w.waitForTimeout(800)
     assert.equal(await w.locator('#drawer article b').textContent(), '1-1')
@@ -113,6 +114,8 @@ async function run() {
     await shot('main')
     await w.locator('#drawer [data-act="comments"]').click()
     await w.locator('#player .mini').click()
+    await w.bringToFront()
+    await w.waitForFunction(() => document.documentElement.dataset.render === 'lyrics')
     await w.locator('#transport [data-act="comments"]').click()
     await w
       .locator('#lyricQueue article')
@@ -132,6 +135,29 @@ async function run() {
         throw error
       })
     await shot('lyrics')
+    // Always go through the app's close-to-background and Dock activation path.
+    // On a live desktop also exercise raw hide/show. macOS can suppress those
+    // notifications on the lock screen, where the occlusion input is simulated.
+    const count = () => w.evaluate(async () => (await window.pure.invoke('events')).length)
+    const windowHandle = await app.browserWindow(w)
+    const simulated = process.env.TEST_OCCLUSION_FIXTURE === '1'
+    for (const path of simulated ? ['close'] : ['close', 'hide']) {
+      await w.locator('#lyricQueue [data-act="comments"]').click()
+      const requests = await count()
+      await windowHandle.evaluate((win, path) => (path === 'close' ? win.close() : win.hide()), path)
+      await waitForResult(w, () => document.documentElement.dataset.render === 'idle')
+      assert(!(await windowHandle.evaluate((win) => win.isVisible())))
+      await w.evaluate(() => document.querySelector('#transport [data-act="comments"]').click())
+      assert.equal(await w.locator('#lyricQueue .commentRows').count(), 1)
+      assert.equal(await count(), requests)
+      if (path === 'close') await app.evaluate(({ app }) => app.emit('activate'))
+      else await windowHandle.evaluate((win) => win.show())
+      await waitForResult(w, () => document.documentElement.dataset.render === 'lyrics')
+      assert(await windowHandle.evaluate((win) => win.isVisible()))
+      await w.locator('#lyricQueue article').first().waitFor()
+      assert.equal(await count(), requests + 1)
+      console.log('PASS hidden comments defer the request and load once on return', path)
+    }
     await w.locator('#lyricQueue [data-act="queue"]').click()
     await w.locator('#lyricQueue .qrows').waitFor()
     await w.locator('#lyricQueue [data-act="comments"]').click()

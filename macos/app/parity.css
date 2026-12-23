@@ -1,32 +1,40 @@
 /* The outer layer carries the surface opacity, like ShellAmbientSurfaceHost. */
+/* The album sheet in ambient.js targets only the layers that draw artwork.
+   Inherit the user theme normally, but do not cascade each photo over every
+   library row, timestamp or lyric syllable. */
+@property --art {
+  syntax: '*';
+  inherits: false;
+  initial-value: none;
+}
 @property --art-primary {
   syntax: '<color>';
-  inherits: true;
+  inherits: false;
   initial-value: #30244e;
 }
 @property --art-secondary {
   syntax: '<color>';
-  inherits: true;
+  inherits: false;
   initial-value: #1c3458;
 }
 @property --art-accent {
   syntax: '<color>';
-  inherits: true;
+  inherits: false;
   initial-value: #602a4a;
 }
 @property --art-deepBase {
   syntax: '<color>';
-  inherits: true;
+  inherits: false;
   initial-value: #0e0e14;
 }
 @property --shell-top {
   syntax: '<color>';
-  inherits: true;
+  inherits: false;
   initial-value: #261e38;
 }
 @property --shell-mid {
   syntax: '<color>';
-  inherits: true;
+  inherits: false;
   initial-value: #162039;
 }
 :root[data-palette='Porcelain'] {
@@ -412,8 +420,8 @@ main {
   /* WPF CubicEase / EaseOut. Keep idle movement independent of beat scale
      and focus mode so even an interrupted transition moves both by 44px. */
   --idle-slide: translate 320ms cubic-bezier(0.33333, 1, 0.66667, 1);
-  --focus-ease: 480ms cubic-bezier(0.18, 0.8, 0.22, 1);
-  transition: translate 0.48s cubic-bezier(0.18, 0.8, 0.22, 1);
+  --focus-ease: 400ms var(--focus-expo);
+  transition: translate var(--focus-ease);
 }
 .idle #left {
   --idle-slide: translate 600ms cubic-bezier(0.33333, 1, 0.66667, 1);
@@ -421,19 +429,18 @@ main {
 #large {
   cursor: pointer;
   transition:
-    width 0.36s,
-    height 0.36s,
     transform 0.14s ease-out,
     scale var(--focus-ease),
     var(--idle-slide);
 }
-#rolling,
+#rolling {
+  transition: opacity 260ms var(--focus-expo) 80ms, translate 260ms var(--focus-expo) 80ms;
+}
 #lingo {
-  transition:
-    opacity 0.3s ease,
-    translate 0.38s cubic-bezier(0.17, 0.84, 0.44, 1);
+  transition: opacity 200ms cubic-bezier(.333333,1,.666667,1) 80ms;
 }
 .focus-cover #left {
+  --focus-ease: 420ms var(--focus-expo);
   translate: 49% 0;
 }
 .focus-cover #large {
@@ -443,19 +450,24 @@ main {
 .focus-cover #transport {
   transform: translateY(32px);
 }
-.focus-cover #rolling,
+.focus-cover #rolling {
+  opacity: 0;
+  translate: 24px 0;
+  transition: opacity 150ms cubic-bezier(.333333,1,.666667,1), translate 150ms cubic-bezier(.333333,1,.666667,1);
+  pointer-events: none;
+}
 .focus-cover #lingo {
   opacity: 0;
-  translate: 55px 0;
+  transition: opacity 120ms cubic-bezier(.333333,1,.666667,1);
   pointer-events: none;
 }
 #lyricTools,
 #meta button:last-child {
-  transition: opacity 0.24s;
+  transition: opacity 240ms cubic-bezier(.333333,1,.666667,1);
 }
 #transport {
   transition:
-    opacity 220ms cubic-bezier(0.33333, 1, 0.66667, 1) 90ms,
+    opacity 220ms cubic-bezier(0.33333, 1, 0.66667, 1) var(--controls-delay, 90ms),
     transform var(--focus-ease);
 }
 #meta {
@@ -481,18 +493,23 @@ main {
 .idle #meta {
   translate: 0 44px;
 }
+/* The entire outgoing player is already translating and fading. Cancel
+   focus transitions so a quick return does not expose a half-sized cover. */
+#immersive.moving[inert] :is(#left, #rolling, #lingo) {
+  transition: none;
+}
+#immersive.moving[inert] #large {
+  transition: transform 0.14s ease-out, var(--idle-slide);
+}
+#immersive.moving[inert] #meta {
+  transition: var(--idle-slide);
+}
+#immersive.moving[inert] #transport {
+  transition-property: opacity;
+}
 .idle #immersive,
 .idle #immersive * {
   cursor: none !important;
-}
-@keyframes queueReveal {
-  from {
-    translate: 0 15px;
-    opacity: 0;
-  }
-}
-.queued #lyricQueue {
-  animation: queueReveal 0.36s cubic-bezier(0.17, 0.84, 0.44, 1);
 }
 input.progress[data-chorus]:not([data-chorus='']) {
   background:
@@ -537,9 +554,6 @@ input.progress[data-chorus]:not([data-chorus='']) {
   }
   #large {
     transform: none !important;
-  }
-  #lyricQueue {
-    animation: none !important;
   }
 }
 

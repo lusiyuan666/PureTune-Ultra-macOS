@@ -3,15 +3,17 @@ const path = require('node:path'),
   fs = require('node:fs')
 const { fit } = require('./window-state.cjs')
 const sizes = { bar: [394, 78], cover: [312, 394], verse: [394, 238], panel: [352, 305] }
-function miniPlayer({ dir, prefs, restrict, rpc, latest, activity, showLyrics, like, controls }) {
+function miniPlayer({ dir, prefs, restrict, rpc, latest, activity, moved, motion, showLyrics, like, controls }) {
   let win,
     attached,
     anchor,
     ready = false,
+    reportedVisible = false,
     layout = 'panel',
     pinned = true,
     opacity = 100,
     expanded = false,
+    lastRate,
     snapTimer
   const file = path.join(dir, 'mini.json')
   let bounds
@@ -28,15 +30,17 @@ function miniPlayer({ dir, prefs, restrict, rpc, latest, activity, showLyrics, l
   }
   function update() {
     if (!visible()) return
-    const { track, playing, volume, duration, position, quality, thumb, line, tint } = latest()
+    const { track, playing, seekPending, volume, duration, position, quality, cap, thumb, line, tint } = latest()
     send('state', {
       expanded,
+      cap,
       tint,
       key: track?.key,
       name: track?.name,
       artists: track?.artists,
       liked: !!track?.liked,
       playing,
+      seekPending,
       volume,
       duration,
       position,
@@ -84,13 +88,26 @@ function miniPlayer({ dir, prefs, restrict, rpc, latest, activity, showLyrics, l
     win.setAlwaysOnTop(attached || pinned, 'floating')
     win.setOpacity(attached ? 1 : opacity / 100)
   }
+  // AppKit can hide or restore a floating panel without going through its
+  // close button. Restore current track data as well as the display budget.
+  function syncVisibility() {
+    const shown = visible()
+    if (shown === reportedVisible) return
+    reportedVisible = shown
+    if (shown) update()
+    else {
+      clearTimeout(snapTimer)
+      lastRate = undefined
+    }
+    activity()
+  }
   function hide() {
     if (!win) return
     clearTimeout(snapTimer)
     save()
-    win.hide()
     expanded = false
-    activity()
+    win.hide()
+    syncVisibility()
   }
   async function open(rect, floating = false) {
     if (visible() && !floating && attached) {
@@ -123,14 +140,17 @@ function miniPlayer({ dir, prefs, restrict, rpc, latest, activity, showLyrics, l
         webPreferences: { ...prefs, preload: path.join(__dirname, 'mini-preload.cjs') },
       })
       restrict(win)
+      win.on('show', syncVisibility)
+      win.on('hide', syncVisibility)
       win.on('blur', () => {
         if (attached) hide()
       })
       win.on('closed', () => {
         win = null
         ready = false
+        lastRate = undefined
         clearTimeout(snapTimer)
-        activity()
+        syncVisibility()
       })
       win.on('moved', () => {
         if (attached || !ready || !win?.isVisible()) return
@@ -139,6 +159,7 @@ function miniPlayer({ dir, prefs, restrict, rpc, latest, activity, showLyrics, l
         snapTimer = setTimeout(() => {
           place(true)
           save()
+          moved()
         }, 160)
       })
       const initial = win
@@ -148,9 +169,10 @@ function miniPlayer({ dir, prefs, restrict, rpc, latest, activity, showLyrics, l
     }
     if (!ready) return
     place()
+    const alreadyShown = visible()
     win.show()
-    update()
-    activity()
+    if (alreadyShown) update()
+    syncVisibility()
   }
   let lastTick = 0
   function time(value) {
@@ -161,6 +183,7 @@ function miniPlayer({ dir, prefs, restrict, rpc, latest, activity, showLyrics, l
   ipcMain.handle('mini', async (e, op, value) => {
     if (!win || e.sender !== win.webContents || e.senderFrame !== win.webContents.mainFrame || !visible())
       return
+    if (op === 'motion') return motion()
     if (op === 'close') return hide()
     if (op === 'lyrics') {
       if (attached) hide()
@@ -212,6 +235,14 @@ function miniPlayer({ dir, prefs, restrict, rpc, latest, activity, showLyrics, l
       return rpc(op, { key: value })
     }
   })
-  return { open, send, update, visible, place, time }
+  const focused = () => visible() && win.isFocused()
+  const nativeHandle = () => visible() ? win.getNativeWindowHandle() : null
+  function screenRate(hz) {
+    if (!visible() || lastRate === hz) return
+    lastRate = hz
+    send('hz', hz)
+  }
+  const owns = (other) => !!win && other === win
+  return { open, send, update, visible, focused, owns, place, time, nativeHandle, screenRate }
 }
 module.exports = { miniPlayer }

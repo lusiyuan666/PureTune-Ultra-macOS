@@ -71,16 +71,42 @@ async function run() {
           }
         }
         const motion = await scroll(main, 80)
+        const mounts = new MutationObserver(() => {})
+        mounts.observe(document.querySelector('#drawer'), { childList: true, subtree: true })
         const begin = performance.now()
         p.queue(true)
+        const firstPaint = mounts
+          .takeRecords()
+          .flatMap((record) => Array.from(record.addedNodes).filter((n) => n.matches?.('.qrow')))
+        mounts.disconnect()
         await wait()
         const drawer = Math.round(performance.now() - begin)
         const q = document.querySelector('#drawer .qrows')
         const qCount = q.querySelectorAll('.qrow').length
         const found = !!q.querySelector('.current')
         const queueMotion = await scroll(q, 65)
+        const before = q.scrollTop
+        p.drawQueue()
+        const restored = document.querySelector('#drawer .qrows').scrollTop
+        p.queue(false)
+        await wait()
+        p.queue(true)
+        const reopened = document.querySelector('#drawer .qrows').scrollTop
+        p.queue(false)
+        await new Promise((resolve) => setTimeout(resolve, 460))
+        const freed = !document.querySelector('#drawer .qrows')
+        p.queue(true)
+        const afterRelease = document.querySelector('#drawer .qrows').scrollTop
         p.queue(false)
         return {
+          freed,
+          afterRelease,
+          firstMounts: firstPaint.length,
+          restored:
+            before > 0 &&
+            Math.abs(restored - before) < 1 &&
+            Math.abs(reopened - before) < 1 &&
+            Math.abs(afterRelease - before) < 1,
           count,
           open,
           heights,
@@ -99,6 +125,9 @@ async function run() {
     if (process.env.BASELINE) return
     assert.deepEqual(result.heights, [56, 56, 56, 56])
     assert(result.mounted < 90 && result.qCount < 90 && result.found)
+    assert.equal(result.firstMounts, result.qCount, 'queue must paint only its initial target range')
+    assert(result.freed, 'closed drawer must release hidden rows')
+    assert(result.restored, 'redrawing the queue must keep the chosen scroll offset')
     const click = (act) => w.locator(`[data-act="${act}"]:visible`).first().click()
     await click('locate')
     const current = w.locator('#rows .row.current')
@@ -123,6 +152,53 @@ async function run() {
     await click('queue')
     await w.locator('#drawer [data-act="locateQ"]').click()
     await w.locator('#drawer .current').waitFor({ timeout: 4000 })
+    // Check coverage BEFORE the renderer gets a chance to refill. Model a
+    // delayed frame at trackpad speed, then change direction at the same speed.
+    if (result.count >= 250) {
+      const coverage = await w.evaluate(async () => {
+        const p = await import('./player.js')
+        const frame = () => new Promise((resolve) => requestAnimationFrame(resolve))
+        const probe = async (selector, h) => {
+          const host = document.querySelector(selector)
+          const list = host.querySelector('.tracks-window')
+          const origin = list.getBoundingClientRect().top - host.getBoundingClientRect().top + host.scrollTop
+          const view = host.clientHeight
+          let peak = 0
+          const gaps = []
+          host.scrollTop = origin + 100 * h
+          await frame()
+          await frame()
+          for (const dir of [1, -1]) {
+            for (const delta of [1, 1.5, 1, 1.5, 1, 14, 1, -15, 1, 1.5, 13]) {
+              host.scrollTop += dir * delta * h
+              const top = host.scrollTop - origin
+              const rows = list.children
+              const lo = Number(rows[0]?.getAttribute('aria-posinset')) - 1
+              const hi = Number(rows[rows.length - 1]?.getAttribute('aria-posinset'))
+              if (!rows.length || hi - lo !== rows.length || lo * h > top + 1 || hi * h < top + view - 1)
+                gaps.push(dir * delta)
+              peak = Math.max(rows.length, peak)
+              await frame()
+            }
+          }
+          return { peak, gaps }
+        }
+        const drawer = await probe('#drawer .qrows', 54)
+        p.queue(false)
+        const list = await probe('main', 56)
+        p.immersive(true)
+        p.queue(true)
+        await new Promise((resolve) => setTimeout(resolve, 640))
+        const lyrics = await probe('#lyricQueue .qrows', 54)
+        p.immersive(false)
+        return { list, drawer, lyrics }
+      })
+      console.log('Track coverage', JSON.stringify(coverage))
+      for (const [key, view] of Object.entries(coverage)) {
+        assert.deepEqual(view.gaps, [], 'uncovered rows during fling or reversal in ' + key)
+        assert(view.peak > 0 && view.peak < 90, 'unbounded rows in ' + key)
+      }
+    }
     assert.deepEqual(errors, [])
     console.log('PASS long credits, large queue, scroll, filter, locate and compact layout')
   } finally {

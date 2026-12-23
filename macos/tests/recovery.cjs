@@ -2,6 +2,7 @@
 const assert = require('node:assert/strict')
 const { execFileSync } = require('node:child_process')
 const fixture = require('./playback-fixture.cjs')
+const waitForResult = require('./wait-for-result.cjs')
 fixture(async ({ app, w, rpc, wait, keys }) => {
   await w.evaluate(() => {
     window.restored = []
@@ -30,13 +31,21 @@ fixture(async ({ app, w, rpc, wait, keys }) => {
     return s
   }
   await rpc('seek', { value: 6 })
-  await wait(450)
+  await waitForResult(w, async () => {
+    const { state } = await window.pure.invoke('state')
+    return state.playing && !state.resolving && state.position >= 6.35 && state.route > 0
+  })
+  const playing = (await rpc('state')).state
   let s = await interrupt(1)
-  assert(s.playing && s.position >= 6 && s.position < 9)
+  const detail = { resume: s.playing, before: playing.position, after: s.position, sameRoute: s.route === playing.route }
+  console.log('recovery', JSON.stringify(detail))
+  assert(s.playing && s.position >= 6 && s.position < 9 && detail.sameRoute)
+  assert(Math.abs(s.position - playing.position) < 0.55)
   await rpc('toggle')
   await wait(550)
   const previous = (await rpc('state')).state.position
   s = await interrupt(2)
+  console.log('paused recovery', JSON.stringify({ resume: s.playing, before: previous, after: s.position }))
   assert(!s.playing && Math.abs(s.position - previous) < 0.3)
   console.log('PASS core restart, same track and queue, playback checkpoint, mute and paused state')
 }).catch((e) => {

@@ -31,4 +31,4 @@ modify(app,CFBundleName=title,CFBundleDisplayName=title,CFBundleExecutable=title
        NSHumanReadableCopyright='© 2026 i-han9 · PureTune Ultra by lusiyuan666',
        NSMusicUsageDescription='播放你选择导入的音乐。',
        CFBundleDocumentTypes=[dict(CFBundleTypeName='音乐文件',CFBundleTypeRole='Viewer',LSHandlerRank='Alternate',
-          CFBundleTypeExtensions='mp3 flac m4a m4b wav ogg aif aiff mp2 mp1 ncm'.split())])
+          CFBundleTypeExtensions='mp3 flac m4a m4b wav ogg aif aiff mp2 mp1 aac opus wma ncm'.split())])

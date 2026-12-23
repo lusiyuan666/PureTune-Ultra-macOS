@@ -12,6 +12,13 @@ internal sealed partial class Core
     (string Key, ListenTarget? Target, int Version)? preloaded;
     readonly Dictionary<string,long> originPlaylist = new();
     CancellationTokenSource? recentRequest;
+    internal static string? LibraryScope(MusicSource source, string account)
+    {
+        if (source is not (MusicSource.Netease or MusicSource.QQ) || string.IsNullOrWhiteSpace(account)) return null;
+        var identity = System.Text.Encoding.UTF8.GetBytes($"{source}:{account}");
+        return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(identity).AsSpan(0, 16));
+    }
+
     async Task<object> CloudRecent(int index)
     {
         if (index is not (0 or 1)) throw new UserError("未知平台");
@@ -27,11 +34,23 @@ internal sealed partial class Core
             var revision = Revision();
             var user = Account(source);
             if (user == "") return new { logged = false };
-            var tracks = source == MusicSource.QQ ? await qq.GetRecentSongsAsync(request.Token)
-                : await net.GetRecentSongsAsync(request.Token);
+            var scope = LibraryScope(source,user)!;
+            List<TrackItem> history;
+            try
+            {
+                history = source == MusicSource.QQ ? await qq.GetRecentSongsAsync(request.Token)
+                    : await net.GetRecentSongsAsync(request.Token);
+            }
+            catch(Exception error) when (error is HttpRequestException or System.Text.Json.JsonException or InvalidDataException or TaskCanceledException)
+            {
+                if (recentRequest!=request || revision!=Revision() || Account(source)!=user) throw new OperationCanceledException();
+                return new { logged=true, fallback=true, synced=settings.RecentSync.GetValueOrDefault(scope), songs=Songs(recent) };
+            }
             request.Token.ThrowIfCancellationRequested();
             if (revision != Revision() || Account(source) != user) throw new UserError("账号已变化，请刷新");
-            return new { logged = true, songs = Songs(tracks) };
+            settings.RecentSync[scope] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            try { settings.Save(); } catch(IOException) {}
+            return new { logged = true, synced=settings.RecentSync[scope], songs = Songs(history) };
         }
         catch (UnauthorizedAccessException) { return new { logged = false }; }
         finally { if (recentRequest == request) recentRequest = null; }

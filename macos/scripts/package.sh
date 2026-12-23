@@ -19,6 +19,9 @@ cp .build/NowPlaying.node .build/App.icns "$RES/"
 swiftc -O -target arm64-apple-macos13.0 bridge/UpdateHelper.swift -o "$RES/UpdateHelper"
 codesign -f -s - "$RES/UpdateHelper"
 cp ../LICENSE ../LICENSE.qrc "$VENDOR"/bass*.txt "$RES/licenses/"
+mkdir -p "$RES/licenses/ffmpeg/scripts"
+cp "$VENDOR"/pt-wma-LGPL.txt "$VENDOR"/ffmpeg-9.1.tar.xz "$RES/licenses/ffmpeg/"
+cp scripts/wma.sh "$RES/licenses/ffmpeg/scripts/"
 cp licenses/TagLibSharp*.txt "$RES/licenses/"
 cp "$VENDOR"/electron/LICENSE "$RES/licenses/Electron-LICENSE"
 cp "$VENDOR"/electron/LICENSES.chromium.html "$RES/licenses/"
@@ -30,7 +33,7 @@ runtime="$(python3 -c 'import json; print(json.load(open(".build/core/PureTuneCo
 cp "$nuget/microsoft.netcore.app.runtime.osx-arm64/$runtime/LICENSE.TXT" "$RES/licenses/Dotnet-LICENSE.txt"
 cp "$nuget/microsoft.netcore.app.runtime.osx-arm64/$runtime/THIRD-PARTY-NOTICES.TXT" "$RES/licenses/Dotnet-ThirdParty.txt"
 sed 's/Copyright (c) 2026 i-han9/Copyright (c) 2013-2018 Raffael Herrmann/;/^---/,$d' ../LICENSE > "$RES/licenses/QRCoder-LICENSE"
-for exe in "$RES/NowPlaying.node" "$RES/core/PureTuneCore" "$RES/core/"*.dylib; do
+for exe in "$RES/NowPlaying.node" "$RES/core/PureTuneCore" "$RES/core/pt-wma" "$RES/core/"*.dylib; do
   codesign -f -s - "$exe"
 done
 bash scripts/dmg.sh "${1:-}"

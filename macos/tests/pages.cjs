@@ -104,7 +104,8 @@ async function run() {
     if (process.env.STRICT_HOG) {
       await click('exclusive')
       await wait(350)
-      assert(!(await rpc('state')).state.exclusive)
+      const shared = (await rpc('state')).state
+      assert(shared.playing && !shared.active && !shared.exclusive)
       console.log('PASS player exclusive, idle release, resumed ownership, immersive toggle')
     }
     await click('coverFocus')
@@ -132,7 +133,8 @@ async function run() {
       assert((await rpc('state')).state.active)
       await w.locator('[data-opt=exclusive]').uncheck()
       await wait(450)
-      assert(!(await rpc('state')).state.active)
+      const settingsShared = (await rpc('state')).state
+      assert(settingsShared.playing && !settingsShared.active && !settingsShared.exclusive)
       console.log('PASS settings exclusive')
     }
     for (const [k, v] of Object.entries({
@@ -149,9 +151,16 @@ async function run() {
     await click('changes')
     await expect('dialog[open]')
     await click('closeDialog')
-    await click('timing:1')
-    assert.equal(await w.evaluate(() => JSON.parse(localStorage.preferences).delay), 1)
-    await click('timing:0')
+    const timing = async (button, label, clockShift) => {
+      await click('timing:' + button)
+      // Displayed delay and the offset applied to the running lyric clock have opposite signs.
+      assert.equal((await w.locator('[data-act="timing:0"]').textContent()).trim(), label)
+      assert.equal(await w.evaluate(() => JSON.parse(localStorage.preferences).delay), clockShift)
+    }
+    await timing(1, '0.1 秒', -1)
+    await timing(0, '0.0 秒', 0)
+    await timing(-1, '-0.1 秒', 1)
+    await timing(0, '0.0 秒', 0)
     await w.evaluate(() => (document.querySelector('main').scrollTop = 0))
     await w.waitForFunction(() => !document.querySelector('#toast').classList.contains('show'))
     await shot('preferences')

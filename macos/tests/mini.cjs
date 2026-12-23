@@ -15,13 +15,31 @@ fixture(async ({ app, w, win, rpc, wait, keys }) => {
   await panel.waitForFunction(() => document.querySelector('strong').innerText.includes('暮色'), null, {
     timeout: 5500,
   })
+  const availability = await app.evaluate(({ screen }) => ({
+    native: +process.getSystemVersion().split('.')[0] >= 14,
+    single: screen.getAllDisplays().length === 1,
+  }))
+  const shared = await rpc('metrics')
+  if (availability.single && shared.linkTarget)
+    assert.equal(shared.miniTarget, 0, 'duplicate same-screen request')
   await win.evaluate((main) => main.close())
-  await wait(900)
+  await wait(1250)
+  const alone = await rpc('metrics')
+  assert.equal(alone.linkTarget, 0)
+  if (availability.single && availability.native && shared.linkTarget) {
+    assert.equal(alone.miniTarget, shared.linkTarget, 'mini should take over the display clock')
+    assert(alone.miniLinkHz > 0, 'mini link must issue native callbacks')
+  }
+  console.log(
+    'mini clocks',
+    JSON.stringify({ shared: shared.linkTarget, target: alone.miniTarget, observed: alone.miniLinkHz }),
+  )
   assert(await panel.evaluate(() => !!document.querySelector('#line').textContent))
   await panel.screenshot({ path: '.build/screens/mini-panel.png', scale: 'css' })
   await control('toggle')
   await wait(400)
   assert(!(await rpc('state')).state.playing)
+  assert.equal((await rpc('metrics')).miniTarget, 0)
   await control('next')
   await wait(400)
   assert.equal((await rpc('state')).state.track.key, keys[1])
@@ -53,6 +71,7 @@ fixture(async ({ app, w, win, rpc, wait, keys }) => {
   }
   await control('close')
   await w.waitForFunction(() => document.documentElement.dataset.render === 'idle')
+  assert.equal((await rpc('metrics')).miniTarget, 0)
   assert.deepEqual(errors, [])
   console.log('PASS floating transport, live lyric, local favourite, queue, devices, layout and suspension')
 }).catch((e) => {

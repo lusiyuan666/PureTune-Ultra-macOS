@@ -1,3 +1,4 @@
+import {deviceMeta} from './collections.js'
 import {summary} from './list-layout.js'
 import { $, btn, esc, modal, rpc, art, icon, toast } from './ui-kit.js'
 import { cfg, ctx, mark, setState } from './player.js'
@@ -48,18 +49,24 @@ export function destinations(n) {
   }, drop)
   return request
 }
+export function replaceLikes(n,keys,changes) {
+  if(!Array.isArray(keys))return
+  const result=new Set(keys)
+  const untouched=k=>changes.get(k)===ctx.likeChanges.get(k)
+  for(const key of ctx.likes)
+    if(key.startsWith(n+'-')&&!result.has(key)&&untouched(key))ctx.likes.delete(key)
+  for(const key of result)if(untouched(key))ctx.likes.add(key)
+  ctx.likeSnapshots.add(n)
+  mark()
+  if(ctx.state.track?.source===n)setState(ctx.state)
+}
 export function refreshLikes(n) {
   const gen = generation
-  const initial = new Set([...ctx.likes].filter((k) => k.startsWith(n + '-')))
+  const changes = new Map(ctx.likeChanges)
   return rpc('otherLikes', { source: n })
     .then((keys) => {
       if (gen !== generation || !keys) return
-      const result = new Set(keys)
-      // Preserve likes the listener changed while the list was being fetched.
-      for (const key of initial) if (!result.has(key)) ctx.likes.delete(key)
-      for (const key of result) if (!initial.has(key)) ctx.likes.add(key)
-      mark()
-      if (ctx.state.track?.source === n) setState(ctx.state)
+      replaceLikes(n,keys,changes)
     })
     .catch(() => {})
 }
@@ -100,6 +107,7 @@ function recordSource(kind, source, action = '', localOrder = false) {
   )
 }
 export function playlistHeader(page, songs) {
+  if(page.list.device)return deviceMeta(page,songs)
   const imported = songs.filter((t) => t.source !== page.list.source).length
   if (!imported) page.importedOnly = false
   const action = imported
@@ -112,7 +120,8 @@ export function playlistHeader(page, songs) {
         15,
       )
     : ''
-  return recordSource('歌单', page.list.source, action, page.localOrder)
+  const sync=page.blocked ? '' : btn('syncOrder','RotateCcw','','恢复官方歌单顺序','glass',15)
+  return recordSource('歌单', page.list.source, action+sync, page.localOrder)
 }
 
 export function recordHeader(page, songs, actions, extra) {
@@ -149,7 +158,7 @@ export function recordHeader(page, songs, actions, extra) {
 }
 
 export function orderSettings(p) {
-  const active = p?.list?.bound && !p.blocked && !p.local
+  const active = p?.list?.bound && !p.blocked && !p.local && !p.list.device
   const hint = active
     ? '恢复「' + esc(p.title) + '」的官方顺序，只改本机排列，保留跨平台歌曲。'
     : '先打开自建歌单或「我喜欢的音乐」，再到此处恢复。'
@@ -182,7 +191,8 @@ export function destinationPanel(editing, n) {
       '<small>' +
       esc(editing.tracks.length > 1 ? '已选择 ' + editing.tracks.length + ' 首歌曲' : first.artists) +
       '</small></div></div>' +
-      (editing.from ? '<div class="fixed-source">' + logo(n) + names[n] + '</div>' : tabs('destSource', n)) +
+      (editing.from ? '<div class="fixed-source">' + logo(n) + names[n] + '</div>' : tabs('destSource', n)
+        .replace('</div>', '<button data-act="destSource:2" aria-pressed="false">'+icon('ListMusic',15)+'本机歌单</button></div>')) +
       '<small class="dest-note"></small><div id="destOptions" class="options" aria-live="polite"></div>' +
       '<div class="dest-footer"></div></section>',
   )
@@ -197,28 +207,31 @@ export async function switchDest(editing, n) {
     box.isConnected && $('dialog').open && editing.revision === stamp && editing.gen === generation
   editing.source = n
   editing.allowed = new Set()
-  const anyNative = editing.tracks.some((t) => t.source === n)
-  const hasLocal = editing.tracks.some((t) => t.source === 2)
-  const imported = editing.tracks.some((t) => t.source !== n)
+  const eligible=editing.tracks.filter(t=>n===2||!t.cloud)
+  const anyNative = eligible.some(t=>t.source===n)
+  const local=eligible.filter(t=>t.source===2).length
+  const native=n===2 ? 0 : eligible.filter(t=>t.source===n).length
+  const cross=eligible.length-native-local
+  const skipped=editing.tracks.length-eligible.length
   for (const b of panel.querySelectorAll('.source-tabs button'))
     b.setAttribute('aria-pressed', String(b.dataset.act === 'destSource:' + n))
-  panel.querySelector('.dest-note').textContent = hasLocal
-    ? anyNative
-      ? '同平台歌曲同步到云端，本地文件只保存引用。'
-      : '本地音乐仅保存本机文件引用，不会上传音频。'
-    : imported
-      ? anyNative
-        ? '同平台歌曲同步到歌单，跨平台歌曲仅保存在本机。'
-        : '跨平台歌曲仅保存在本机，不会写入平台歌单。'
-      : '同步到' + names[n] + '的自建歌单。'
+  panel.querySelector('.dest-note').textContent = n===2
+    ? '仅存本机 · 在线歌曲 '+cross+' 首 · 本地文件引用 '+local+' 首'
+    : [native&&('同步到'+names[n]+' '+native+' 首'),cross&&('跨平台 '+cross+' 首'),local&&('本地文件引用 '+local+' 首')].filter(Boolean).join(' · ')+
+      (cross+local?'。跨平台和本地歌曲仅保存在本机。':'')+(skipped?'跳过云盘原件 '+skipped+' 首，原件仅可加入本机歌单。':'')
   const footer = panel.querySelector('.dest-footer')
   footer.replaceChildren()
+  if(!eligible.length){
+    box.inert=false
+    box.innerHTML=btn('destSource:2','ListMusic','选择本机歌单')
+    return
+  }
   box.inert = true
   const loading = setTimeout(() => {
     if (valid()) box.innerHTML = '<p>正在读取歌单…</p>'
   }, 160)
   try {
-    const result = await destinations(n)
+    const result = n===2 ? {logged:true,lists:await rpc('deviceLists')} : await destinations(n)
     if (!valid()) return
     if (!result.logged) {
       box.innerHTML = '<p>登录' + names[n] + '后即可选择歌单</p>'
@@ -227,6 +240,7 @@ export async function switchDest(editing, n) {
     }
     const items = result.lists.filter((p) => p.bound && (!anyNative || p.edit) && p.key !== editing.from)
     editing.allowed = new Set(items.map((p) => p.key))
+    editing.targets=new Map(items.map(p=>[p.key,p]))
     box.innerHTML =
       items
         .map(
@@ -244,7 +258,8 @@ export async function switchDest(editing, n) {
             ' 首</small></button>',
         )
         .join('') || '<p>暂无可选的自建歌单</p>'
-    if (n === cfg.source) footer.innerHTML = btn('create', 'Plus', '新建歌单')
+    if(n===2)footer.innerHTML=btn('newDestination','Plus','新建本机歌单')
+    else if (n === cfg.source) footer.innerHTML = btn('create', 'Plus', '新建歌单')
   } catch {
     if (valid()) box.innerHTML = '<p>歌单载入失败</p>' + btn('destSource:' + n, 'RefreshCw', '重试')
   } finally {

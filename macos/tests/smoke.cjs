@@ -64,7 +64,7 @@ async function run() {
     await click('batch')
     await click('checkAll')
     await click('append')
-    await click('batch')
+    await w.locator('#batch').waitFor({state:'hidden'})
     assert.equal((await rpc('state')).queue.length, 4)
     await click('all')
     await w.waitForFunction(() => document.body.classList.contains('playing'))
@@ -135,6 +135,12 @@ async function run() {
     await fullscreen(true)
     await w.keyboard.press('Escape')
     await fullscreen(false)
+    assert(
+      await w.evaluate(
+        () => document.querySelector('#shell').inert && !document.querySelector('#immersive').inert,
+      ),
+      'First Escape should leave fullscreen without closing the lyrics page',
+    )
     await click('full')
     await fullscreen(true)
     await click('lyrics')

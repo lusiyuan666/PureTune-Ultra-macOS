@@ -5,11 +5,7 @@
   z-index: 10;
   visibility: hidden;
   opacity: 0;
-  transform: translateY(30px);
-  transition:
-    opacity 0.3s,
-    visibility 0.3s,
-    transform 0.38s cubic-bezier(0.3, 0.1, 0.2, 1);
+  transform: translateY(48px);
   background: #142337;
   color: white;
   --soft: #fffc;
@@ -21,8 +17,28 @@
   --track: #ffffff48;
   --color: #fff;
 }
-.immersive #immersive {
+@media (prefers-reduced-motion: no-preference) {
+  body:not(.immersive) #immersive.preparing[inert] {
+    visibility: visible;
+    opacity: 1;
+    filter: opacity(0);
+    will-change: transform;
+    pointer-events: none;
+  }
+}
+.immersive #immersive,
+#immersive.moving {
   visibility: visible;
+}
+/* Prepare the first frame with the actual cover and colour layers,
+   keeping their clocks paused until the player opens. */
+#immersive.preparing :is(#ambient, #aurora),
+#immersive.moving :is(#ambient, #aurora),
+#immersive.focusing :is(#ambient, #aurora) {
+  animation-play-state: paused !important;
+}
+#immersive.moving #spectrum { visibility: hidden; }
+.immersive #immersive {
   opacity: 1;
   transform: none;
 }
@@ -87,11 +103,7 @@
   height: var(--cover);
   flex: none;
   transform: scale(var(--pulse, 1));
-  transition:
-    width 0.4s,
-    height 0.4s,
-    transform 0.14s ease-out,
-    margin 0.4s;
+  transition: transform 0.14s ease-out;
 }
 .cover {
   width: 100%;
@@ -177,65 +189,124 @@
 #transport .volume:not(:hover)::-webkit-slider-thumb {
   opacity: 0;
 }
-#lyricQueue {
-  display: none;
+/* Keep the cover / credits stack in flow. The queue borrows precisely this
+   height, without resizing artwork or moving the transport on each frame. */
+#songStage {
+  --queue-width: max(336px, var(--cover));
+  --queue-art: calc(var(--cover) * 0.19);
+  --queue-transform: translate(calc((var(--cover) - var(--queue-width)) / 2 + 13px), 12px) scale(0.19);
+  position: relative;
+  display: flex;
+  width: 100%;
+  align-items: center;
+  flex-direction: column;
+  flex: none;
 }
-.queued #left {
-  padding: 2vh 4vw 3vh 5vw;
-  align-items: start;
-  justify-content: flex-start;
+#coverSlot {
+  position: relative;
+  z-index: 1;
+  transform-origin: top left;
 }
-.queued #large {
-  width: 74px;
-  height: 74px;
+.cover-queue #coverSlot {
+  transform: var(--queue-transform);
 }
-.queued #large .art {
-  border-radius: 12px;
+.cover-queue #meta {
+  opacity: 0;
+  pointer-events: none;
 }
-.queued #meta {
+#queuePanel {
   position: absolute;
-  left: calc(5vw + 94px);
-  top: 2vh;
-  height: 74px;
-  margin: 0;
-  justify-items: start;
-  width: calc(100% - 10vw - 94px);
+  top: 0;
+  bottom: 12px;
+  width: var(--queue-width);
+  overflow: clip;
+  display: flex;
+  flex-direction: column;
+  padding: 12px 9px 9px 13px;
+  border-radius: 22px;
+  background: color-mix(in srgb, var(--art-primary, #253147) 21%, #070d1d5c);
+  box-shadow: inset 0 0 0 1px #ffffff21;
+  visibility: hidden;
+  opacity: 0;
+  transform: translateY(15px);
+  pointer-events: none;
 }
-.queued #meta h2 {
-  font-size: 19px;
+[data-lyric-mode='Light'] #queuePanel {
+  background: color-mix(in srgb, var(--art-primary, #eeeeff) 14%, #ffffff80);
 }
-.queued #meta button {
-  font-size: 14px;
-  padding: 0;
+#queuePanel.sliding,
+.cover-queue #queuePanel {
+  visibility: visible;
 }
-.queued #lyricQueue {
+.cover-queue #queuePanel {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+}
+#queueTrack {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  flex: none;
+  height: var(--queue-art);
+  margin: 0 35px 7px calc(var(--queue-art) + 8px);
+}
+#queueTrack b, #queueTrack small {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 15px;
+}
+#queueTrack small {
+  font-size: 12px;
+  color: var(--soft);
+}
+#lyricQueue {
   display: flex;
   flex: 1;
   min-height: 0;
-  width: 100%;
   flex-direction: column;
-  margin: 2vh 0;
+}
+#lyricQueue .commentSong {
+  display: none;
+}
+#lyricQueue header > button:last-child:is([data-act="queue"], [data-act="comments"]) {
+  position: absolute;
+  top: calc(var(--queue-art) / 2 - 3px);
+  right: 10px;
+}
+#lyricQueue .qrows {
+  margin: 5px 0;
+}
+#lyricQueue .qrow {
+  padding-inline: 1px;
+}
+#lyricQueue .qrow > button:first-child {
+  padding-left: 3px;
+}
+#lyricQueue .qrow .hover {
+  padding-inline: 3px;
 }
 .queued #lyricQueue .current {
   color: white;
   background: #fff3;
 }
 .queued #lyricQueue .current b:before {
-  content: '▶ ';
-  font-size: 12px;
-}
-.queued #transport {
-  width: 100%;
-  max-width: none;
-  gap: 1.2vh;
-}
-.queued #transport .volumeBox {
-  display: none;
+  /* Draw the play marker without a cold symbol-font lookup during the slide. */
+  content: '';
+  display: inline-block;
+  width: 0;
+  height: 0;
+  border-block: 4px solid transparent;
+  border-left: 7px solid currentColor;
+  margin-right: 5px;
+  vertical-align: 1px;
 }
 #lingo {
   position: absolute;
   bottom: 25%;
-  left: 42%;
+  left: max(42%, 25.5vw + max(168px, var(--cover) * 0.5) + 6px);
   display: grid;
   gap: 9px;
 }
@@ -251,10 +322,6 @@
 #lingo button:hover {
   opacity: 1;
   background: #fff3;
-}
-.queued #lingo {
-  bottom: 6%;
-  left: 46.5%;
 }
 #rolling {
   position: relative;
@@ -327,9 +394,23 @@
 .line b span {
   transform-origin: 50% 58%;
 }
-.line.active b span {
+#lines .line:is(.active, .overlap) b span {
+  color: var(--lyric-faint);
+  text-shadow: none;
+}
+#lines .line:is(.active, .overlap) b span.sung {
+  color: var(--lyric-ink);
+}
+/* Apple Color Emoji ignores text color. Keep the same glyph mask on
+   both sides of the moving edge so it does not flash into full color. */
+#lines .line:is(.active, .overlap) b span[data-emoji]:not(.sweeping) {
+  background-color: var(--lyric-faint);
+}
+#lines .line:is(.active, .overlap) b span[data-emoji].sung {
+  background-color: var(--lyric-ink);
+}
+#lines .line:is(.active, .overlap) b span:is(.sweeping, [data-emoji]) {
   background-clip: text;
-  background-image: linear-gradient(90deg, var(--lyric-faint), var(--lyric-faint));
   color: transparent;
 }
 #lines .line:not(.active):not(.overlap) b span {
@@ -362,18 +443,34 @@
   #transport {
     gap: 1vh;
   }
-  .queued #transport {
-    gap: 0.7vh;
-  }
 }
 @media (max-width: 1020px) {
   #lingo {
-    left: 44%;
+    left: max(44%, 25.5vw + 174px);
   }
   #lyricTools {
     gap: 2px;
   }
   #lyricTools button {
     font-size: 12px;
+  }
+}
+
+/* Reuse the small virtual list's layers through successive cues. Without
+   these hints the blur and scale transitions repeatedly demote and recreate
+   layers between adjacent rows. Release them on pause, hide or power saving. */
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-performance='fast'][data-render='lyrics']:not(.energySaver) body.playing {
+    & #rolling,
+    & #lines {
+      isolation: isolate;
+    }
+    & #transport,
+    & #lines .line {
+      will-change: transform;
+    }
+    & #lines .line .verse {
+      will-change: transform, opacity, filter;
+    }
   }
 }

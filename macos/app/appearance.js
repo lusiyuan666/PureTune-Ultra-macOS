@@ -171,7 +171,6 @@ export function styleSkin(cfg, artwork = sampled) {
       ? '#0005'
       : '#fff6',
   )
-  set('cover-ink', hex(sampled?.ink) || 'transparent')
   set('skin-accent', accent)
   set('skin-tint', p.Tint === 'Accent' ? accent : p.Tint === 'Cover' ? 'var(--art-primary)' : 'var(--panel)')
   set('skin-glass', 100 - p.Transparency + '%')

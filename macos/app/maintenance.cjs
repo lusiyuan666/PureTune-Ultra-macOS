@@ -1,6 +1,7 @@
 const fs = require('node:fs'),
   fsp = fs.promises,
   path = require('node:path')
+const { frameRates } = require('./frame-cadence.mjs')
 const MB = 1024 * 1024
 const defaults = { web: 256, covers: 12, lyrics: 64 }
 const choices = { web: [64, 128, 256, 512], covers: [4, 8, 12, 24], lyrics: [16, 32, 64, 128] }
@@ -53,10 +54,13 @@ const enums = {
   palette: ['adaptive', 'RosePaper', 'Porcelain', 'DynamicLight', 'Carbon', 'PureBlack', 'Dynamic'],
   theme: ['dark', 'light', 'system'],
   lyricMotion: ['classic', 'immersive', 'light'],
+  sweep: [0,1,2],
+  profile:['Adaptive','Balanced','Extreme','Game'],
+  presentation:['auto','standard','vibrant'],
   backdrop: ['classic', 'cover', 'art', 'solid', 'color'],
   captionStyle: ['immersive', 'classic'],
   glass: [0, 1, 2],
-  fps: [0, 30, 60, 90, 120],
+  fps: frameRates,
   rowHeight: [46, 56, 66],
 }
 const switches =
@@ -72,6 +76,8 @@ function settings(raw) {
     ['size', 70, 160],
     ['blur', 0, 200],
     ['captionSize', 12, 64],
+    ['classicCaptionSize', 14, 48],
+    ['immersiveCaptionSize', 14, 48],
     ['captionOpacity', 20, 100],
   ]) {
     if (Number.isInteger(raw?.[k]) && raw[k] >= min && raw[k] <= max) result[k] = raw[k]
@@ -87,10 +93,15 @@ function settings(raw) {
     )
   )
     result.hotkeys = raw.hotkeys
+  const validKey=/^[012]--?\d{1,20}(?:-cloud-\d{1,20}-[\da-fA-F]{12})?$/
+  if(raw?.songSweep && typeof raw.songSweep==='object')
+    result.songSweep=Object.fromEntries(Object.entries(raw.songSweep).filter(([id,v])=>validKey.test(id)&&[0,1,2].includes(v)).slice(0,10000))
+  if(Array.isArray(raw?.hiddenNav))
+    result.hiddenNav=[...new Set(raw.hiddenNav.filter(k=>['home','daily','local','smart','devices','offline','recent','likes','collection','radio','rank','queue','cloud'].includes(k)))]
   if (raw?.offset && typeof raw.offset === 'object')
     result.offset = Object.fromEntries(
       Object.entries(raw.offset)
-        .filter(([k, v]) => /^[012]--?\d{1,20}$/.test(k) && Number.isInteger(v) && Math.abs(v) <= 600)
+        .filter(([k, v]) => validKey.test(k) && Number.isInteger(v) && Math.abs(v) <= 600)
         .slice(0, 10000),
     )
   return result
@@ -163,7 +174,7 @@ async function restoreLyrics(dir, rows) {
   }
   return count
 }
-function maintenance(dir, app, session, artwork, dialog, rpc) {
+function maintenance(dir, app, session, artwork, dialog, rpc, updateView=()=>({})) {
   const policy = load(dir)
   app.commandLine.appendSwitch('disk-cache-size', String(policy.web * MB))
   artwork.setLimit(policy.covers * MB)
@@ -184,6 +195,7 @@ function maintenance(dir, app, session, artwork, dialog, rpc) {
       limits: { ...policy },
       web: await session.defaultSession.getCacheSize(),
       covers: artwork.usage(),
+      coverDisk:artwork.stats?.()?.bytes||0,
       lyrics: lyric?.total ?? 0,
     }
   }
@@ -219,7 +231,7 @@ function maintenance(dir, app, session, artwork, dialog, rpc) {
       }
       case 'trim':
         if (a.kind === 'web') await session.defaultSession.clearCache()
-        else if (a.kind === 'covers') artwork.releaseArtwork(true)
+        else if (a.kind === 'covers') {artwork.releaseArtwork(true);await artwork.clearFiles?.()}
         else if (a.kind === 'lyrics') {
           await busy
           await trim(dir, 0)
@@ -227,7 +239,11 @@ function maintenance(dir, app, session, artwork, dialog, rpc) {
         return status()
       case 'report': {
         const output = await rpc('audioDetails').catch(() => ({}))
+        const { channel, phase, failureStage, checked, steps } = updateView()
         const clean = {
+          updates: { channel, phase, failureStage, checked, steps },
+          pictures:artwork.stats?.(),
+          core:await rpc('resources').catch(()=>null),
           version: app.getVersion(),
           arch: process.arch,
           os: process.getSystemVersion(),

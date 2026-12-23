@@ -14,7 +14,7 @@ else
       *.framework) codesign "${opts[@]}" "$item" ;;
       *.app) codesign "${opts[@]}" "${jit[@]}" "$item" ;;
       */PureTuneCore) codesign "${opts[@]}" "${jit[@]}" "$item" ;;
-      *.dylib|*.node|*/UpdateHelper|*/chrome_crashpad_handler|*/ShipIt)
+      *.dylib|*.node|*/pt-wma|*/UpdateHelper|*/chrome_crashpad_handler|*/ShipIt)
         codesign "${opts[@]}" "$item" ;;
     esac
   done < <(find "$app/Contents" -depth \( -type f -o -type d \) -print0)
@@ -22,6 +22,6 @@ else
   codesign -dvv "$app" 2>&1 | grep 'runtime' >/dev/null
 fi
 codesign --verify --strict --deep "$app"
-for item in "$app/Contents/Resources/UpdateHelper" "$app/Contents/Resources/NowPlaying.node" "$app/Contents/Resources/core/PureTuneCore" "$app/Contents/Resources/core/"*.dylib;do
+for item in "$app/Contents/Resources/UpdateHelper" "$app/Contents/Resources/NowPlaying.node" "$app/Contents/Resources/core/PureTuneCore" "$app/Contents/Resources/core/pt-wma" "$app/Contents/Resources/core/"*.dylib;do
   codesign --verify --strict "$item"
 done

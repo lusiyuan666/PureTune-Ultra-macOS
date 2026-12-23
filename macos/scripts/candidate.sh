@@ -1,6 +1,8 @@
 #!/bin/bash
 # Build a local candidate. No git push, public manifest edits or uploads.
 set -euo pipefail
+# The standard suite always measures the shipping default.
+unset TEST_LOCAL_PLAYBACK
 cd "$(dirname "$0")/.."
 if [[ -n "${WINDOWS_REPO:-}" ]]; then node scripts/check-windows.cjs;fi
 bash scripts/package.sh
@@ -14,11 +16,17 @@ bundle="$mountDir/PureTune Ultra.app"
 codesign --verify --deep --strict "$bundle"
 export CORE="$bundle/Contents/Resources/core/PureTuneCore"
 export PURETUNE_EXE="$bundle/Contents/MacOS/PureTune Ultra"
-node --test tests/*.test.cjs
+node --test --test-concurrency=1 tests/*.test.cjs
 bash tests/cross.sh
+if [[ -n "${FFMPEG:-}" ]] || command -v ffmpeg >/dev/null; then
+  node tests/formats.cjs
+else
+  echo "SKIP formats (set FFMPEG to a fixture encoder)"
+fi
+if [[ "${TEST_PUBLIC_METADATA:-}" == 1 ]];then node tests/online.cjs;fi
 # Device ownership changes the system route. Keep exclusive and playback
 # continuity scenarios sequential, with independent temporary profiles.
-for test in comments background upgrade-resume cross smart access storage tags cue crossfade album-fade tone tools mini quick output expressive lyrics immersive long runtime recovery skin headers lists pages smoke endurance quit update-rollback;do
+for test in comments background upgrade-resume cross cloud-ui page-cache sync smart access storage tags cue crossfade album-fade tone tools mini quick shortcuts control-motion output quality grants recording captions expressive lyrics immersive lyric-seek lyric-switch buffered-clock long high-refresh runtime window-wake performance rate-switch settings-restore media-sharing timeline visible-timeline track-change move recovery skin covers headers lists multi-select queue-motion pages smoke endurance quit update-quit update-rollback;do
   echo "Running $test"
   node --require ./tests/inactive-space.cjs "tests/$test.cjs"
 done

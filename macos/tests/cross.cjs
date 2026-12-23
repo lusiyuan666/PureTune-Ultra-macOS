@@ -1,3 +1,4 @@
+const waitForResult = require('./wait-for-result.cjs')
 // Playwright replaces only the isolated instance's IPC handler. No personal account or cloud write.
 const { _electron } = require('playwright')
 const assert = require('node:assert/strict')
@@ -69,6 +70,8 @@ async function run() {
       let tracks = Array.from({ length: 18 }, (_, j) => seed(j % 3 ? 1 : 0, j + 1))
       const wait = (ms) => new Promise((r) => setTimeout(r, ms))
       const calls = []
+      let deferred = false,
+        finishEdit
       ipcMain.removeHandler('invoke')
       ipcMain.handle('invoke', async (e, op, a = {}) => {
         if (op === 'events') return calls
@@ -82,7 +85,18 @@ async function run() {
           case 'destinations':
             await wait(540)
             return { logged: true, lists: mine(n) }
+          case 'deferEdits':
+            deferred = true
+            return true
+          case 'finishEdit':
+            deferred = false
+            finishEdit?.()
+            return true
           case 'edit':
+            if (deferred)
+              await new Promise((resolve) => {
+                finishEdit = resolve
+              })
             return { count: a.keys.length, confirmed: true, message: '已添加 · 仅本机' }
           case 'openList':
             return { songs: tracks, localOrder: true }
@@ -91,6 +105,10 @@ async function run() {
           case 'new':
           case 'daily':
             return tracks.slice(0, 4)
+          case 'suggest':
+            return { songs: [seed(n, 7), seed(n, 5), seed(n, 6)], artists: [], keywords: ['乐队'] }
+          case 'append':
+            return a.keys.length
           case 'search':
             await wait(n ? 10 : 275)
             return [seed(n, 12), seed(n, 3), seed(n, 2)]
@@ -244,7 +262,7 @@ async function run() {
       'PASS batch routing, drag, sync context, export action, light/dark, delayed search, source isolation and fallback preference',
     )
     await w.locator('#outputDevices').selectOption('speakers')
-    await w.waitForFunction(async () =>
+    await waitForResult(w, async () =>
       (await window.pure.invoke('events')).some((e) => e.op === 'setOutput' && e.a.key === 'speakers'),
     )
     await click('nav:local')
@@ -255,7 +273,7 @@ async function run() {
     assert.match(await w.locator('.dest-note').innerText(), /文件引用/)
     await shot('local')
     await click('target:1/1')
-    await w.waitForFunction(async () =>
+    await waitForResult(w, async () =>
       (await window.pure.invoke('events')).some(
         (e) => e.op === 'edit' && e.a.keys[0] === '2-123' && e.a.to === '1/1',
       ),
@@ -282,6 +300,46 @@ async function run() {
       setState({ ...ctx.state, track: null, duration: 0 })
     })
     assert.equal(await marker.getAttribute('data-chorus'), '')
+    await click('nav:home')
+    await click('pickDaily')
+    const preview = w.locator('#batchPicker .qrow')
+    assert.equal(await preview.count(), 3)
+    const previewKeys = await preview.evaluateAll((rows) => rows.map((e) => e.dataset.batchKey))
+    await preview.last().click()
+    await preview.first().click()
+    await click('pickPlay')
+    assert.deepEqual((await calls()).filter((e) => e.op === 'select').at(-1).a.keys, [
+      previewKeys[0],
+      previewKeys[2],
+    ])
+    await click('pickNew')
+    assert.equal(await preview.count(), 4)
+    await click('pickAll')
+    await click('pickAppend')
+    assert.equal((await calls()).filter((e) => e.op === 'append').at(-1).a.keys.length, 4)
+    await w.locator('#query').fill('海岸')
+    await click('pickHints')
+    assert.equal(await preview.count(), 3)
+    await w.keyboard.press('Meta+a')
+    assert.equal(await w.locator('#batchPicker .checked').count(), 3)
+    const editCount = (await calls()).filter((e) => e.op === 'edit').length
+    await w.evaluate(() => window.pure.invoke('deferEdits'))
+    await click('pickTo')
+    await click('target:1/1')
+    await waitForResult(
+      w,
+      async () =>
+        !!document.querySelector('#editProgress [role=status]') &&
+        (await window.pure.invoke('events')).filter((e) => e.op === 'edit').at(-1).a.keys[0] === '1--7',
+    )
+    await click('stopEdit')
+    await w.evaluate(() => window.pure.invoke('finishEdit'))
+    await w.locator('#editProgress').waitFor({ state: 'detached' })
+    assert.equal((await calls()).filter((e) => e.op === 'edit').length, editCount + 1)
+    assert.match(await w.locator('#toast').textContent(), /已同步 1 首.*未确认或未处理 2 首.*已停止/)
+    console.log(
+      'PASS preview order, new releases, search suggestions, one in-flight write and stop remaining writes',
+    )
     assert.deepEqual(errors, [])
     console.log('PASS exact seek, clear marker, no renderer exceptions')
   } finally {

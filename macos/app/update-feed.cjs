@@ -105,8 +105,30 @@ const hosts = new Set([
   'objects.githubusercontent.com',
   'raw.githubusercontent.com',
 ])
+// AppKit can re-enter our quit handler while fetch is still constructing its
+// request. Undici registers its abort listener before its controller exists.
+// Cancel the job immediately, but let fetch finish that stack before aborting
+// the transport. Keep the link through the body and discard it on completion.
+function networkSignal(source) {
+  source.throwIfAborted()
+  const controller = new AbortController()
+  let pending
+  const cancel = () => {
+    pending = setImmediate(() => controller.abort(source.reason))
+  }
+  source.addEventListener('abort', cancel, { once: true })
+  return {
+    signal: controller.signal,
+    dispose() {
+      clearImmediate(pending)
+      source.removeEventListener('abort', cancel)
+    },
+  }
+}
+
 async function request(url, opts = {}) {
   for (let i = 0; i < 6; i++) {
+    opts.signal?.throwIfAborted()
     const u = new URL(url)
     if (u.protocol !== 'https:' || u.username || u.password || u.port || !hosts.has(u.hostname)) invalid()
     const response = await fetch(u, { ...opts, redirect: 'manual', credentials: 'omit', cache: 'no-store' })
@@ -119,11 +141,26 @@ async function request(url, opts = {}) {
 // Stable and beta manifests have independent fallbacks. Back off the
 // throttled endpoint only, leaving downloads and signature checks intact.
 const retryAfter = new Map()
-async function manifest(url, channel, signal) {
-  if (Date.now() < retryAfter.get(url)) throw Error('manifest cooling down')
-  const response = await request(url, { signal: AbortSignal.any([signal, AbortSignal.timeout(9500)]) })
+async function manifest(url, channel, signal, step) {
+  if (Date.now() < retryAfter.get(url)) {
+    step('cooldown')
+    throw Error('manifest cooling down')
+  }
+  const source = AbortSignal.any([signal, AbortSignal.timeout(9500)])
+  const network = networkSignal(source)
+  try {
+    const response = await request(url, { signal: network.signal })
+    const result = await readManifest(url, response, channel, step)
+    source.throwIfAborted()
+    return result
+  } finally {
+    network.dispose()
+  }
+}
+async function readManifest(url, response, channel, step) {
   if (!response.ok) {
     if (response.status === 429 || response.status === 403) {
+      step('limited')
       const raw = response.headers.get('retry-after')
       const reset = Number(response.headers.get('x-ratelimit-reset')) * 1000
       const now = Date.now()
@@ -141,25 +178,32 @@ async function manifest(url, channel, signal) {
     if (length > 65536) invalid()
     chunks.push(chunk)
   }
-  return verifyEnvelope(Buffer.concat(chunks).toString(), channel)
+  step('verify-' + channel)
+  const verified = verifyEnvelope(Buffer.concat(chunks).toString(), channel)
+  step('signed-' + channel)
+  return verified
 }
-async function lookup(channel, signal, current) {
+async function lookup(channel, signal, current, step = () => {}) {
   if (!['stable', 'beta'].includes(channel)) invalid()
   const raw = 'https://raw.githubusercontent.com/' + repo + '/main/updates/'
   // Beta also receives the next stable release. Both feeds must independently
   // authenticate. A corrupt response is never treated as "up to date".
   const stable = async () => {
     try {
-      return await manifest(releases + '/latest/download/update-macos.json', 'stable', signal)
+      step('releases')
+      return await manifest(releases + '/latest/download/update-macos.json', 'stable', signal, step)
     } catch (e) {
       if (e instanceof UpdateError || signal.aborted) throw e
-      return manifest(raw + 'stable.json', 'stable', signal)
+      step('stable-mirror')
+      return manifest(raw + 'stable.json', 'stable', signal, step)
     }
   }
   if (channel === 'stable') return stable()
+  const primary = stable()
+  step('beta-feed')
   const [s, b] = await Promise.all([
-    stable(),
-    manifest(raw + 'beta.json', 'beta', signal).catch((error) => {
+    primary,
+    manifest(raw + 'beta.json', 'beta', signal, step).catch((error) => {
       if (error instanceof UpdateError || signal.aborted) throw error
       return { error }
     }),
@@ -196,6 +240,7 @@ async function download({ folder, release: r, signal, onProgress, get = request 
   if (offset < r.size) {
     const timeout = new AbortController()
     const combined = AbortSignal.any([signal, timeout.signal])
+    const network = networkSignal(combined)
     let timer
     function renew() {
       clearTimeout(timer)
@@ -205,8 +250,12 @@ async function download({ folder, release: r, signal, onProgress, get = request 
     try {
       const response = await get(url, {
         headers: { ...(offset ? { Range: 'bytes=' + offset + '-' } : {}), 'Accept-Encoding': 'identity' },
-        signal: combined,
+        signal: network.signal,
       })
+      if (combined.aborted) {
+        await response.body?.cancel()
+        combined.throwIfAborted()
+      }
       if (response.status === 200) offset = 0
       else if (
         response.status !== 206 ||
@@ -249,6 +298,7 @@ async function download({ folder, release: r, signal, onProgress, get = request 
       if (bytes !== r.size) throw new UpdateError('下载中断，可继续下载。')
     } finally {
       clearTimeout(timer)
+      network.dispose()
     }
   }
   signal.throwIfAborted()

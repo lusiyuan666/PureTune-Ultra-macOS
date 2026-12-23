@@ -59,13 +59,19 @@ async function run() {
           })),
         }
       })
+      // One timed token spanning several visual lines, including joined emoji
+      // and a combining mark. Fragmentation must not restart the highlight.
+      const wrapped = lines[405]
+      wrapped.text = '从山脚一直走到夜色尽头，海风带着船舷上的光，沿着灯塔的方向又飘回小小的码头🎙️e\u0301'
+      wrapped.words = [{ offset: 0, length: wrapped.text.length, startMs: wrapped.ms, durationMs: 1800 }]
       const events = []
       ipcMain.removeHandler('invoke')
       ipcMain.handle('invoke', async (e, op, a = {}) => {
         events.push({ op, a })
         if (op === 'events') return events
         if (op === 'lyrics') return { lines, source: '时间轴测试', timed: true }
-        if (op === 'search')
+        if (op === 'matchSearch' && a.text === '迟到结果') await new Promise((r) => setTimeout(r, 310))
+        if (op === 'matchSearch')
           return [
             { key: '1--75', source: 1, name: '远处的桥', artists: '小岛', album: '潮汐', durationMs: 210000 },
           ]
@@ -149,9 +155,22 @@ async function run() {
     })
     console.log('sweep', info)
     assert(info.ink.includes('linear-gradient') && info.scale.includes('scale(') && info.depth === '0.48')
+    const fills = () =>
+      active.evaluate((el) =>
+        el.parts.map(({ el: word }) => {
+          const style = getComputedStyle(word)
+          return { fill: word.className, color: style.color, image: style.backgroundImage !== 'none' }
+        }),
+      )
+    const state = await fills()
+    assert(state.slice(0, 3).every((x) => x.fill === 'sung' && !x.image))
+    assert(state[3].fill === 'sweeping' && state[3].image)
+    assert(state.slice(4).every((x) => x.fill === '' && !x.image))
+    assert.notEqual(state[0].color, state.at(-1).color)
     await shot('words')
     await progress(8.4)
     await w.waitForFunction(() => document.querySelector('.line.active [data-ms]').style.transform === '')
+    assert((await fills()).every((x) => x.fill === '' && !x.image))
     await progress(8.635)
     await w.waitForFunction(() =>
       document.querySelector('.line.active [data-ms]').style.transform.includes('1.006'),
@@ -198,6 +217,18 @@ async function run() {
     await click('match')
     await click('lookup:1')
     await w.locator('#versions button').first().waitFor()
+    const input = w.locator('#words')
+    await input.fill('迟到结果')
+    assert.equal(await w.locator('#versions button').count(), 0)
+    await input.press('Enter')
+    await input.fill('')
+    await w.waitForTimeout(410)
+    assert.equal(await w.locator('#versions button').count(), 0)
+    assert.equal(await w.locator('#matchStatus').textContent(), '请输入歌名和歌手')
+    await input.fill('远处的桥')
+    assert.equal(await w.locator('#matchStatus').textContent(), '按回车或点击搜索')
+    await input.press('Enter')
+    await w.locator('#versions button').first().waitFor()
     await shot('match')
     await click('version:1--75')
     await cue(401)
@@ -208,7 +239,36 @@ async function run() {
     const history = await w.evaluate(() => window.pure.invoke('events'))
     assert(history.some((e) => e.op === 'lyrics' && e.a.key === '0-17' && e.a.to === '1--75'))
     assert(history.some((e) => e.op === 'lyrics' && e.a.text === 'reset'))
+    assert(history.some((e) => e.op === 'matchSearch' && e.a.text === '迟到结果'))
+    assert(history.some((e) => e.op === 'cancelMatch'))
     assert(!history.some((e) => e.op === 'select'))
+    const wrapped = async (ms) => {
+      await progress((405 * 2100 + ms) / 1000)
+      await cue(405)
+      await w.waitForFunction((ms) => {
+        const el = document.querySelector('.line.active')
+        return Math.abs(el.lastTime - 405 * 2100 - ms) < 0.1
+      }, ms)
+      return fills()
+    }
+    const middle = await wrapped(920)
+    const glyphs = await active.evaluate((el) => ({
+      last: el.parts.slice(-2).map((w) => w.el.textContent),
+      lines: new Set(el.parts.map((w) => w.el.offsetTop)).size,
+      masks: [...el.querySelectorAll('[data-emoji]')].map((span) => [
+        span.textContent,
+        getComputedStyle(span).backgroundClip,
+      ]),
+    }))
+    assert.deepEqual(glyphs.last, ['🎙️', 'e\u0301'])
+    assert(glyphs.lines >= 2)
+    assert.deepEqual(glyphs.masks, [['🎙️', 'text']])
+    assert(middle[0].fill === 'sung' && middle.at(-1).fill === '')
+    const edges = middle.filter((x) => x.image)
+    assert(edges.length >= 1 && edges.length <= 2 && edges.every((x) => x.fill === 'sweeping'))
+    assert((await wrapped(1850)).every((x) => x.fill === 'sung' && !x.image))
+    assert.deepEqual(await wrapped(920), middle)
+    assert((await wrapped(0)).every((x) => x.fill === '' && !x.image))
     assert.deepEqual(errors, [])
     console.log(
       'PASS focus, delayed rows, mid-flight continuity, held drag, seek, rewind, reduced motion, alternate lyrics and reset',

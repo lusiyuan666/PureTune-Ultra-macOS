@@ -289,11 +289,51 @@ test('rate limited stable source uses a signed fallback until Retry-After expire
     } else fallback++
     return new Response(signed)
   }
-  const read = () => feed.lookup('stable', new AbortController().signal, '1.0.0')
+  const steps = []
+  const read = () => feed.lookup('stable', new AbortController().signal, '1.0.0', (name) => steps.push(name))
   await read()
+  assert.deepEqual(steps.splice(0), [
+    'releases',
+    'limited',
+    'stable-mirror',
+    'verify-stable',
+    'signed-stable',
+  ])
   await read()
+  assert.deepEqual(steps.splice(0), [
+    'releases',
+    'cooldown',
+    'stable-mirror',
+    'verify-stable',
+    'signed-stable',
+  ])
   assert.deepEqual([primary, fallback], [1, 2])
   time += 21000
   await read()
   assert.deepEqual([primary, fallback], [2, 2])
+})
+
+test('update diagnostics are local to the channel and exclude server strings and stale callbacks', async (t) => {
+  let stale
+  const m = manager({
+    home: temp(t),
+    current: '1.2.13',
+    notify: () => {},
+    lookup: async (channel, signal, current, step) => {
+      stale = step
+      step('releases')
+      step('https://example.test/private')
+      step('signed-stable')
+      return release
+    },
+  })
+  await m.check()
+  stale('limited')
+  assert.deepEqual(m.view().steps, ['releases', 'signed-stable'])
+  m.view().steps.length = 0
+  assert.equal(m.view().steps.length, 2)
+  m.act('channel', 'beta')
+  assert.deepEqual(m.view().steps, [])
+  m.act('channel', 'stable')
+  assert.deepEqual(m.view().steps, ['releases', 'signed-stable'])
 })

@@ -113,7 +113,7 @@ internal sealed class BassOutput
             DiagnosticLogger.Warn("CoreAudio", "Restore of previous nominal rate failed");
         restoreRate = requestedRate = 0;
         if (Owner(heldOutput) == Environment.ProcessId && !SetHog(heldOutput, false)) return false;
-        releasedAt = Environment.TickCount64;
+        Interlocked.Exchange(ref releasedAt, Environment.TickCount64);
         heldOutput = 0;
         return true;
     }
@@ -148,8 +148,20 @@ internal sealed class BassOutput
         catch (IOException) { return 0; }
     }
     internal bool SelectedUnavailable => SelectedId.Length != 0 && Resolve(SelectedId)==0;
-    internal bool RouteLost => SelectedUnavailable || (running && (Read(configuredDevice,0x6c69766e,0)==0 ||
-        (heldOutput == 0 && SelectedId.Length==0 && DefaultOutput!=configuredDevice)));
+    // Releasing hog mode temporarily changes the default output. A timer callback
+    // can observe this half-way through AudioObjectSetPropertyData and wait on
+    // the engine gate until the device is already shared again.
+    private bool DefaultRouteLost(int id) => SelectedId.Length == 0 && DefaultOutput != id &&
+        Environment.TickCount64 - Interlocked.Read(ref releasedAt) > 450;
+    internal bool RouteLost => SelectedUnavailable || (running && (Read(configuredDevice, 0x6c69766e, 0) == 0 ||
+        (heldOutput == 0 && DefaultRouteLost(configuredDevice))));
+    internal bool NeedsReopen(int opened)
+    {
+        if (!running || Generation != opened) return false;
+        int id = configuredDevice;
+        bool lost = heldOutput == id ? Owner(id) != Environment.ProcessId : DefaultRouteLost(id);
+        return lost || Read(id, 0x6c69766e, 0) == 0 || PTOutputRate(id) != configuredRate;
+    }
     public bool TryGetFreeEndpoint(out int id, out string error)
     {
         id = Resolve(SelectedId);
@@ -236,11 +248,7 @@ internal sealed class BassOutput
         {
             // As long as we own this physical device, follow its liveness
             // and rate, not the fallback route used by all other applications.
-            if (opened != Generation || !running) return;
-            bool lost = heldOutput == id ? Owner(id) != Environment.ProcessId :
-                SelectedId.Length == 0 && DefaultOutput != id && Environment.TickCount64 - releasedAt > 450;
-            if (lost || Read(id,0x6c69766e,0)==0 || PTOutputRate(id)!=rate)
-                DeviceChanged?.Invoke(opened);
+            if (NeedsReopen(opened)) DeviceChanged?.Invoke(opened);
         }, null, 550, 550);
         error = "";
         return true;

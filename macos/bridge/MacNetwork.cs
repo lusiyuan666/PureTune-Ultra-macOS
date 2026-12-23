@@ -35,8 +35,8 @@ internal static class MacNetwork
         try { await s.ConnectAsync(address, port, ct); return new NetworkStream(s,true); }
         catch { s.Dispose(); throw; }
     }
-    internal static NeteaseApiClient Client() => new(new HttpClientHandler
-        { AutomaticDecompression = DecompressionMethods.All }, Path.Combine(AppPaths.DataDirectory, "session.json"),
+    internal static NeteaseApiClient Client() => new(new ReadFallback(new HttpClientHandler
+        { AutomaticDecompression = DecompressionMethods.All, UseCookies = false, AllowAutoRedirect = false }), Path.Combine(AppPaths.DataDirectory, "session.json"),
         new NeteaseAudioUrlPolicy(Lookup, Connect, uri => HttpClient.DefaultProxy.GetProxy(uri)));
 }
 
@@ -45,6 +45,24 @@ internal static class MacNetwork
 internal static class SessionFile
 {
     public static byte[]? Key;
+    // Bind the snapshot key to the macOS Keychain-protected session key.
+    // The authenticated purpose separates these files from saved login sessions.
+    internal static byte[] WrapKey(ReadOnlySpan<byte> key, ReadOnlySpan<byte> purpose)
+    {
+        using var aes = new AesGcm(Key ?? throw new IOException("Keychain unavailable"), 16);
+        var output = new byte[key.Length + 28];
+        RandomNumberGenerator.Fill(output.AsSpan(0, 12));
+        aes.Encrypt(output.AsSpan(0, 12), key, output.AsSpan(28), output.AsSpan(12, 16), purpose);
+        return output;
+    }
+    internal static byte[] UnwrapKey(byte[] data, ReadOnlySpan<byte> purpose)
+    {
+        if (data.Length != 60) throw new InvalidDataException();
+        using var aes = new AesGcm(Key ?? throw new IOException("Keychain unavailable"), 16);
+        var key = new byte[32];
+        aes.Decrypt(data.AsSpan(0, 12), data.AsSpan(28), data.AsSpan(12, 16), key, purpose);
+        return key;
+    }
     public static string ReadAllText(string file)
     {
         if (Key == null) return "";

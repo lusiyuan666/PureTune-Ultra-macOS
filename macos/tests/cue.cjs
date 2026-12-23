@@ -1,3 +1,4 @@
+const waitForResult = require('./wait-for-result.cjs')
 const assert = require('node:assert/strict'),
   fs = require('node:fs'),
   path = require('node:path')
@@ -11,7 +12,7 @@ fixture(async ({ app, rpc, wait, folder, w }) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] })
   }, cue)
   await w.locator('[data-act=cue]').click()
-  await w.waitForFunction(async () => (await window.pure.invoke('local')).songs.length === 7, null, {
+  await waitForResult(w, async () => (await window.pure.invoke('local')).songs.length === 7, null, {
     timeout: 4000,
   })
   const songs = (await rpc('local')).songs.filter((t) => t.cue)

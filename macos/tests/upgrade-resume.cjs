@@ -13,6 +13,7 @@ const library = path.join(root, 'Library')
 const music = require('./support.cjs').fixture(root)
 const launch = async (nonce, play) => {
   const exe = process.env.PURETUNE_EXE
+  const started = performance.now()
   const app = await _electron.launch({
     executablePath:
       exe ||
@@ -24,16 +25,23 @@ const launch = async (nonce, play) => {
       ...(nonce ? ['--pt-upgrade=' + nonce] : []),
     ],
   })
+  const proc = app.process()
+  let ready
   try {
     const w = await app.firstWindow()
     await w.locator('nav button').first().waitFor()
+    ready = Math.round(performance.now() - started)
     await w.waitForTimeout(950)
     const state = await w.evaluate(async () => (await window.pure.invoke('state')).state)
     assert.equal(state.playing, play)
     assert.ok(state.position >= 4 && state.position < 10, 'position ' + state.position)
     assert.equal(state.volume, 0)
   } finally {
+    const began = performance.now()
     await app.close()
+    const quit = Math.round(performance.now() - began)
+    console.log('upgrade timings', JSON.stringify({ ready, quit, code: proc.exitCode }))
+    assert.equal(proc.exitCode, 0, 'clean shutdown after upgrade')
   }
 }
 async function prepare(mode) {

@@ -4,6 +4,68 @@ using QRCoder;
 
 internal sealed partial class Core
 {
+    // Both platforms may be present in one queue. Resolve saved profiles without
+    // blocking the selected platform or replaying a lookup on a quick switch.
+    Task<UserProfile>? netProfile;
+    Task<bool>? qqProfile;
+    long netProfileRevision, qqProfileRevision;
+    Task<UserProfile> NetProfile()
+    {
+        if (netProfile is { IsCompleted:false } && netProfileRevision == net.SessionRevision) return netProfile;
+        netProfileRevision = net.SessionRevision;
+        return netProfile = ReadNetProfile();
+    }
+    async Task<UserProfile> ReadNetProfile()
+    {
+        var before = FreeEnabled;
+        var user = await net.RefreshUserProfileAsync();
+        if (!FreeEnabled || probe is { IsCurrent:false })
+        {
+            if (probe != null || comparison != null) ResetFree();
+            if (autoTransfer) transfer?.Cancel();
+        }
+        else if (comparison?.Probe.IsCurrent == false) CloseComparison();
+        if (before != FreeEnabled)
+        {
+            Changed();
+            Event("listenAccount", FreeEnabled);
+            if (player.IsPlaying && player.CurrentTrack is { } now && confirmed?.Cached != true)
+                ObserveFree(now);
+        }
+        return user;
+    }
+    Task<bool> QqProfile()
+    {
+        if (qqProfile is { IsCompleted:false } && qqProfileRevision == qq.LoginGeneration) return qqProfile;
+        qqProfileRevision = qq.LoginGeneration;
+        return qqProfile = qq.LoadProfileAsync();
+    }
+    async Task OtherProfile(bool selectedQQ)
+    {
+        try
+        {
+            if (selectedQQ && net.HasAccountSession && !net.CurrentUser.MembershipKnown) await NetProfile();
+            if (!selectedQQ && qq.HasCookie && !qq.ProfileSyncedThisSession) await QqProfile();
+        }
+        catch (Exception) { /* An unverified secondary profile never authorizes a reminder. */ }
+    }
+
+    CancellationTokenSource? versionLookup;
+    async Task<object[]> FindLyricVersion(string text, bool useQQ)
+    {
+        versionLookup?.Cancel();
+        using var lookup = versionLookup = new CancellationTokenSource(TimeSpan.FromSeconds(16));
+        try
+        {
+            if (string.IsNullOrWhiteSpace(text)) return [];
+            var songs = useQQ ? await qq.SearchSongsAsync(text, ct: lookup.Token)
+                              : await net.SearchSongsAsync(text, ct: lookup.Token);
+            lookup.Token.ThrowIfCancellationRequested();
+            return Songs(songs);
+        }
+        finally { if (lookup == versionLookup) versionLookup = null; }
+    }
+
     readonly Dictionary<string,PlaylistItem> lists = new();
     readonly Dictionary<string,AlbumItem> albums = new();
     readonly Dictionary<string, ArtistSuggestion> artists = new();
@@ -25,6 +87,11 @@ internal sealed partial class Core
     long AlbumId(string key) => albums.TryGetValue(key,out var item) ? item.Id : SongFor(key).AlbumId;
     readonly SemaphoreSlim artGate = new(3);
     string? qrKey;
+    readonly SemaphoreSlim heartEdits=new(1,1);
+    readonly int[] likeRevision=new int[2];
+    bool CurrentLogin(int source,bool wechat) => loginRequest!=null && source==qrSource && wechat==qrWechat;
+    int qrSource; bool qrWechat;
+    MusicSource AlbumPlatform(string key) => albums.TryGetValue(key,out var album)?album.Source:SongFor(key).Source;
     CancellationTokenSource? lyricRequest, commentRequest;
     static bool Likes(PlaylistItem list) => list.IsMine && (list.Source == MusicSource.QQ
         ? list.ExternalKind == 201 || list.ExternalId == "liked" : list.ExternalKind == 5);
@@ -49,9 +116,10 @@ internal sealed partial class Core
     }).ToArray();
     Task<List<TrackItem>> ReadList(PlaylistItem p, bool check = false, long song = 0) =>
         p.Source == MusicSource.QQ ? qq.GetPlaylistSongsAsync(p.ExternalId, p.ExternalKind, requireComplete: check, verifySongId: song)
+            : check && Likes(p) ? net.ReadOwnedOrderAsync(p.Id, true, CancellationToken.None)
             : net.GetPlaylistTracksAsync(p.Id, requireComplete: check);
-    object Lyrics(LocalLyrics result, TrackItem track, bool estimate) => new { result.Source, result.Timed,
-        lines = LyricSweep.Create(result.Lines, track.DurationMs, estimate).Select(l => new { ms = l.Time.TotalMilliseconds, l.Text, l.Translation, l.Romanization, l.Words }) };
+    object Lyrics(LocalLyrics result, TrackItem track, bool estimate) => new { result.Source, result.Timed, originalTiming = result.Lines.Any(l=>l.Words.Count>0),
+        lines = LyricSweep.Create(result.Lines, track.DurationMs, estimate).Select(l => new { ms = l.Time.TotalMilliseconds, l.Text, l.Translation, l.Romanization, l.Words, l.IsCredit }) };
 
     async Task<object?> Dispatch(string op, Options a)
     {
@@ -71,7 +139,8 @@ internal sealed partial class Core
                     var square = a.Keys.Length == 1 ? Convert.FromBase64String(a.Keys[0]) : null;
                     var image = square == null ? null : a.Source == 2 ? AlbumBackdrops.Classic(square)
                         : AlbumBackdrops.Create(square, a.Source == 0, a.Value == 1);
-                    return new { palette, surface, image, dominant, ink };
+                    var scenePng = Thumbnail.EncodeBackdrop(image, a.Source == 2 ? 512 : 576);
+                    return new { palette, surface, scenePng, dominant, ink };
                 });
             case "tagCopy":
                 var original=SongFor(a.Key);
@@ -99,11 +168,12 @@ internal sealed partial class Core
                 else foreach (var key in a.Keys) if (key.StartsWith("2-")) hearts.Remove(key);
                 Save();
                 return true;
+            case "artRetryAllowed": return ReadFallback.Enabled;
             case "art":
                 var localSong = SongFor(a.Key);
                 if (!localSong.IsLocal) return null;
                 await artGate.WaitAsync();
-                try { return await Task.Run(() => LocalArtwork.ReadPictures(localSong.CoverUrl).FirstOrDefault()); }
+                try { return await Task.Run(() => Thumbnail.Read(localSong.CoverUrl, a.Value)); }
                 finally { artGate.Release(); }
             case "reveal": return SongFor(a.Key).LocalFilePath;
             case "cancelComments":
@@ -120,6 +190,8 @@ internal sealed partial class Core
                     try { return await new SongComments(qq).ReadAsync(song, checked((int)a.Value), request.Token); }
                     finally { if (commentRequest == request) commentRequest = null; }
                 }
+            case "cancelMatch": versionLookup?.Cancel(); return true;
+            case "matchSearch": return await FindLyricVersion(a.Text, q);
             case "lyricQuery": return LocalLyricsMatcher.Query(SongFor(a.Key));
             case "lyrics":
                 var t = SongFor(a.Key);
@@ -135,20 +207,27 @@ internal sealed partial class Core
                     var value = await matcher.FetchAsync(candidate, true, ct);
                     if (value.Lines.Count == 0 || !matcher.Save(t, value, ct)) throw new UserError("该版本没有可保存的歌词");
                 }
-                return Lyrics(await matcher.ResolveAsync(t, source, a.Flag, ct), t, a.Value == 1);
+                var sheet = await matcher.ResolveAsync(t, source, a.Flag, ct);
+                ct.ThrowIfCancellationRequested();
+                if (!a.Compact) return Lyrics(sheet, t, a.Value == 1);
+                var length = t.DurationMs;
+                // This projection only reads immutable lyric content. Do not hold up
+                // pause, seek or switch commands while preparing large sheets.
+                return await Task.Run(() => LyricPages.Encode(sheet, length, a.Value == 1, ct, a.EmitLyricPage), ct);
             case "checkAccess": return await CheckAccess(q);
             case "profile":
+                _ = OtherProfile(q);
                 if (q)
                 {
-                    if (qq.HasCookie && !qq.ProfileSyncedThisSession) await qq.LoadProfileAsync();
+                    if (qq.HasCookie && !qq.ProfileSyncedThisSession) await QqProfile();
                     return new { logged = qq.HasCookie && !qq.NeedsLogin, expired = qq.NeedsLogin, name = qq.Nickname, avatar = qq.AvatarUrl, badge = qq.NeedsLogin ? "请重新扫码" : qq.VipLabel };
                 }
-                var user = await net.RefreshUserProfileAsync();
+                var user = await NetProfile();
                 return new { logged = user.IsLoggedIn, name = user.Nickname, avatar = user.AvatarUrl, badge = user.VipType > 0 ? "VIP" : "" };
             case "unlock":
                 var keyBytes = Convert.FromBase64String(a.Text);
                 if (keyBytes.Length != 32 || SessionFile.Key != null) throw new UserError("无法解锁账号");
-                SessionFile.Key = keyBytes;
+                SessionFile.Key = keyBytes; OpenSnapshots();
                 if (a.Flag)
                 {
                     ResetAccount(MusicSource.Netease);
@@ -158,23 +237,35 @@ internal sealed partial class Core
                 }
                 return true;
             case "qr":
-                if (q) return a.Flag ? await qq.CreateWeChatLoginQrAsync() : await qq.CreateLoginQrAsync();
-                qrKey = await net.CreateQrKeyAsync();
+                CancelLogin();
+                qrSource=a.Source;qrWechat=a.Flag;
+                loginRequest=new CancellationTokenSource(TimeSpan.FromMinutes(4));
+                ct=loginRequest.Token;
+                if (q) return a.Flag ? await qq.CreateWeChatLoginQrAsync(ct) : await qq.CreateLoginQrAsync(ct);
+                var newKey = await net.CreateQrKeyAsync(ct);
+                ct.ThrowIfCancellationRequested();
+                qrKey=newKey;
                 if (string.IsNullOrEmpty(qrKey)) throw new UserError("暂时无法获取二维码");
                 using (var data = QRCodeGenerator.GenerateQrCode(NeteaseApiClient.GetQrLoginUrl(qrKey), QRCodeGenerator.ECCLevel.M))
                 using (var png = new PngByteQRCode(data)) return png.GetGraphic(7);
             case "poll":
+                if(!CurrentLogin(a.Source,a.Flag))throw new UserError("二维码已关闭，请重新扫码");
+                ct=loginRequest!.Token;
+                ct.ThrowIfCancellationRequested();
                 if (q)
                 {
-                    var poll = a.Flag ? await qq.PollWeChatQrLoginAsync() : await qq.PollQrLoginAsync();
+                    var poll = a.Flag ? await qq.PollWeChatQrLoginAsync(ct) : await qq.PollQrLoginAsync(ct);
+                    ct.ThrowIfCancellationRequested();
                     if (poll.Status == QqQrStatus.Success) ResetAccount(source);
                     return new { done = poll.Status == QqQrStatus.Success, failed = poll.Status is QqQrStatus.Expired or QqQrStatus.Failed, poll.Message };
                 }
-                var (code, message) = await net.CheckQrStatusAsync(qrKey ?? "");
+                var (code, message) = await net.CheckQrStatusAsync(qrKey ?? "",ct);
+                ct.ThrowIfCancellationRequested();
                 if (code == 803) ResetAccount(source);
                 return new { done = code == 803, failed = code is 800 or 8821,
                     message = code == 802 ? "已扫码，请在手机上确认" : code == 800 ? "二维码已过期" : message };
             case "logout":
+                CancelLogin();
                 if (q) qq.ClearCookie(); else net.Logout();
                 ResetAccount(source);
                 return true;
@@ -183,6 +274,7 @@ internal sealed partial class Core
                 var owned = await Mine(source);
                 return new { logged = Account(source) != "", lists = owned };
             case "otherLikes": return await LoadLikes(source, true);
+            case "pagePreview": return await PagePreview(source, a.Key);
             case "openList": return await OpenList(a.Key, false);
             case "syncOrder": return await OpenList(a.Key, true);
             case "exportLists": return await ExportLists(a.Text, a.Flag);
@@ -193,12 +285,13 @@ internal sealed partial class Core
                     : a.Value == 0 ? await net.GetPersonalizedPlaylistsAsync() : await net.GetTopPlaylistsAsync(14, (int)a.Value - 14));
             case "charts": return Lists(await net.GetTopListsAsync());
             case "new": return Songs(q ? await qq.GetNewSongsAsync() : await net.GetPersonalizedNewSongsAsync(16));
-            case "daily": return Songs(q ? await qq.GetDailyRecommendAsync() : await net.GetDailyRecommendSongsAsync());
+            case "daily": return await Daily(source);
+            case "dailyChart":
+                if (!q) throw new UserError("请先切换到 QQ 音乐");
+                return Songs(await qq.GetChartSongsAsync(26, 0, a.Flag ? 12 : 50));
             case "radio":
                 if (q) return Songs(await qq.GetRadarSongsAsync(Math.Max(1,(int)a.Value)));
-                if (a.Flag && player.CurrentTrack is { Source: MusicSource.Netease } now &&
-                    lists.Values.FirstOrDefault(p => p.Source == source && Likes(p)) is { } fav)
-                    return Songs(await net.GetHeartbeatListAsync(now.Id, fav.Id));
+                if (a.Flag) return await Heartbeat();
                 return Songs(await net.GetPersonalFmAsync());
             case "cloud": return Songs((await net.GetCloudDiskTracksAsync()).Tracks);
             case "collection": return Albums(q ? await qq.GetCollectedAlbumsAsync() : await net.GetCollectedAlbumsAsync());
@@ -251,28 +344,45 @@ internal sealed partial class Core
                 return item.Source == MusicSource.QQ ? await qq.SetArtistFollowedAsync(item.ExternalId, a.Flag)
                     : await net.ToggleFollowArtistAsync(item.Id, a.Flag);
             case "albumSaved":
+                if(AlbumPlatform(a.Key)!=MusicSource.Netease)return false;
                 var albumId=AlbumId(a.Key);
                 return albumId>0 && (await net.GetCollectedAlbumsAsync()).Any(x=>x.Id==albumId);
             case "collect":
-                return !q && logged && AlbumId(a.Key)>0 && await net.ToggleCollectAlbumAsync(AlbumId(a.Key),a.Flag);
+                return AlbumPlatform(a.Key)==MusicSource.Netease && net.CurrentUser.IsLoggedIn && AlbumId(a.Key)>0 && await net.ToggleCollectAlbumAsync(AlbumId(a.Key),a.Flag);
             case "album":
                 if (albums.TryGetValue(a.Key, out var album))
                     return Songs(album.Source == MusicSource.QQ ? await qq.GetAlbumSongsAsync(album.ExternalId) : (await net.GetAlbumTracksAsync(album.Id)).Tracks);
                 var track = SongFor(a.Key);
+                if(track.Source==MusicSource.QQ && string.IsNullOrEmpty(track.ExternalAlbumId))throw new UserError("这首 QQ 歌曲没有可用的专辑编号");
                 return Songs(track.Source == MusicSource.QQ ? await qq.GetAlbumSongsAsync(track.ExternalAlbumId) : (await net.GetAlbumTracksAsync(track.AlbumId)).Tracks);
             case "likes":
                 if (a.Source == 2) return Songs((await library.LoadAsync()).Where(s => hearts.Contains(Key(s))));
                 return await LoadLikes(source, false);
             case "heart":
                 var h = SongFor(a.Key);
-                if (!h.IsLocal && await EnsureAccount(h.Source) == "") throw new UserError("请先登录歌曲所属的音乐平台");
-                bool ok = h.IsLocal || (h.Source == MusicSource.QQ ? await qq.SetSongLikedAsync(-h.Id, 0, a.Flag) : await net.ToggleLikeSongAsync(h.Id, a.Flag));
-                if (!ok) throw new UserError("未能更新喜欢状态，请确认登录后重试");
-                if (a.Flag) hearts.Add(a.Key); else hearts.Remove(a.Key);
-                Save();
-                return a.Flag;
+                await heartEdits.WaitAsync();
+                try
+                {
+                    string userId=h.IsLocal?"":await EnsureAccount(h.Source);
+                    if (!h.IsLocal && userId=="") throw new UserError("请先登录歌曲所属的音乐平台");
+                    var stamp=h.IsLocal ? 0 : ++likeRevision[(int)h.Source];
+                    bool ok = h.IsLocal || (h.Source == MusicSource.QQ ? await qq.SetSongLikedAsync(-h.Id, 0, a.Flag) : await net.ToggleLikeSongAsync(h.Id, a.Flag));
+                    if(!h.IsLocal && (stamp!=likeRevision[(int)h.Source] || userId!=Account(h.Source)))throw new UserError("账号已变化，请刷新喜欢列表");
+                    if (!ok) throw new UserError("未能更新喜欢状态，请确认登录后重试");
+                    if (a.Flag) hearts.Add(HeartKey(h)); else hearts.Remove(HeartKey(h));
+                    if (!h.IsLocal)
+                    {
+                        ++likeRevision[(int)h.Source];
+                        foreach (var id in lists.Values.Where(l => l.Source == h.Source && Likes(l)).Select(p => p.Id).Distinct().ToArray())
+                            _ = nativePages.Store(h.Source, userId, id, []);
+                    }
+                    Save(); Changed();
+                    return a.Flag;
+                }
+                finally {heartEdits.Release();}
             case "create":
                 if (!logged || string.IsNullOrWhiteSpace(a.Text)) return false;
+                a.Text=ValidName(a.Text);
                 return (q ? await qq.CreatePlaylistAsync(a.Text.Trim()) : await net.CreatePlaylistAsync(a.Text.Trim())) > 0;
             case "edit": return await EditList(a);
             case "reorder": return await Reorder(a);

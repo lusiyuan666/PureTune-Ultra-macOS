@@ -1,6 +1,7 @@
 const fs = require('node:fs/promises')
 const path = require('node:path')
 const crypto = require('node:crypto')
+const { prefix } = require('./text-limits.mjs')
 const { dialog, nativeImage } = require('electron')
 const formats = {
   font: ['ttf', 'otf', 'ttc'],
@@ -105,7 +106,7 @@ function storage(dir) {
     await fs.writeFile(out, data, { mode: 0o600, flag: 'wx' }).catch((e) => {
       if (e.code !== 'EEXIST') throw e
     })
-    return { id, count, name: path.basename(file, path.extname(file)).slice(0, 80) }
+    return { id, count, name: prefix(path.basename(file, path.extname(file)), 80) }
   }
   return { asset, choose }
 }

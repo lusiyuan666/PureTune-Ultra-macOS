@@ -6,7 +6,15 @@ const fs = require('node:fs'),
 const { fixture } = require('./support.cjs')
 const temp = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'pt-runtime-'))
 const folder = fixture(temp)
-module.exports = async function playbackFixture(task, prepare) {
+module.exports = async function playbackFixture(task, prepare, beforeSelect, options = {}) {
+  // Optional side-by-side refresh measurement. Exercise the real persisted
+  // preference in the isolated test profile, without changing the user's app.
+  if (process.env.TEST_LOCAL_PLAYBACK === '1') {
+    const library = path.join(temp, 'profile', 'Library')
+    fs.mkdirSync(library, { recursive: true })
+    fs.writeFileSync(path.join(library, 'runtime-options.json'), '{"shareSystemPlayback":false}')
+    console.log('TEST Now Playing synchronization disabled in temporary profile')
+  }
   if (prepare) await prepare(folder)
   const started = performance.now()
   const exe = process.env.PURETUNE_EXE
@@ -15,8 +23,13 @@ module.exports = async function playbackFixture(task, prepare) {
       exe ||
       process.env.ELECTRON ||
       path.resolve('.build/vendor/electron/Electron.app/Contents/MacOS/Electron'),
-    args: [...(exe ? [] : [path.resolve('.')]), '--user-data-dir=' + path.join(temp, 'profile')],
+    args: [
+      ...(options.unaligned ? ['--disable-features=VSyncAlignedPresentation'] : []),
+      ...(exe ? [] : [path.resolve('.')]),
+      '--user-data-dir=' + path.join(temp, 'profile'),
+    ],
   })
+  const proc = app.process()
   try {
     const w = await app.firstWindow()
     const win = await app.browserWindow(w)
@@ -36,10 +49,12 @@ module.exports = async function playbackFixture(task, prepare) {
     await click('folder')
     await w.locator('.row[data-track]').first().waitFor()
     const keys = (await rpc('local')).songs.map((t) => t.key)
+    if (beforeSelect) await beforeSelect({ app, w, win, keys, rpc })
     await rpc('select', { key: keys[0], keys })
     await task({ app, w, win, rpc, keys, click, wait, started, folder })
     assert.deepEqual(errors, [])
   } finally {
     await app.close().finally(() => fs.rmSync(temp, { recursive: true, force: true }))
   }
+  assert.equal(proc.exitCode, 0, 'test application did not exit normally')
 }

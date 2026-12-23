@@ -33,6 +33,13 @@ function request(op, args = {}) {
   })
 }
 async function run() {
+  const network = await request('networkCheck')
+  assert.deepEqual([network.netease, network.qq], ['未登录', '未登录'])
+  assert(network.sites.length === 2 && network.sites.every((s) => /连接正常|已连接|服务器限流/.test(s)))
+  console.log('PASS anonymous site checks', network.sites)
+  const chart = await request('dailyChart', { source: 1, flag: true })
+  assert(chart.length > 0 && chart.every((s) => s.source === 1))
+  console.log('PASS anonymous QQ chart preview', chart.length)
   const samples = [],
     paired = []
   for (const text of ['晴天 周杰伦', '小幸运 田馥甄', 'Drag Me Down', '稻香 周杰伦', '光年之外 邓紫棋']) {
@@ -77,6 +84,33 @@ async function run() {
     assert(ok, 'could not confirm lyric source ' + platform)
   }
   console.log('PASS real manual lyric match, cached selection and original lyrics on both providers')
+  if (process.env.TEST_PUBLIC_COMMENTS === '1') {
+    for (const i of [0, 1]) {
+      let verified = false
+      for (const pair of paired.slice(0, 3)) {
+        try {
+          const { key, source } = pair[i]
+          const first = await request('comments', { key, value: 0 })
+          if (!first.hot.length || !first.more) continue
+          const next = await request('comments', { key, value: 1 })
+          const ids = new Set(first.latest.map((c) => c.id))
+          if (!next.latest.some((c) => c.id && !ids.has(c.id))) continue
+          assert.equal(next.hot.length, 0)
+          assert(first.latest.length > 0 && first.total > 0)
+          console.log('PASS public comments', source === 1 ? 'QQ' : 'NetEase', {
+            hot: first.hot.length,
+            latest: first.latest.length,
+            page2: next.latest.length,
+          })
+          verified = true
+          break
+        } catch (e) {
+          if (e.name === 'AssertionError') throw e
+        }
+      }
+      assert(verified, 'could not verify public comment pagination on source ' + (1 - i))
+    }
+  }
   const stale = request('chorus', { key: samples[0].key })
   await request('chorus', { key: '' })
   await stale

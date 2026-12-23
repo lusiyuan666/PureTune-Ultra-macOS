@@ -1,6 +1,9 @@
+import { correctedElapsed } from './frame-cadence.mjs'
+
 // Same millisecond timeline as LyricFollowMotion and KaraokeText on Windows.
 // Keeping timing independent of the DOM also lets us test dropped frames and seeks.
 export const focus = 0.43
+export const positionTolerance = 0.9
 const clamp = (x, low, high) => Math.min(high, Math.max(low, x))
 const smooth = (x) => x * x * (3 - 2 * x)
 export const bands = [
@@ -15,13 +18,17 @@ export const bands = [
 ]
 export function step(delta, height, adjacent, interval) {
   const limit = Math.min(220, height * 0.35)
-  const extra = adjacent ? Math.round(clamp((Math.abs(delta) / height - 0.12) * 1100, 0, 150)) : 0
-  const duration = Math.min(470 + extra, Math.trunc(clamp(interval * 0.74, 150, 620)))
+  const displacement = adjacent ? delta : clamp(delta, -limit, limit)
+  const extra = adjacent ? clamp((Math.abs(delta) / height - 0.12) * 1100, 0, 150) : 0
+  // WPF uses Math.Round(double), which resolves exact midpoints to an even integer.
+  const ms = extra % 2 === 0.5 ? Math.floor(extra) : Math.round(extra)
+  const duration = Math.min(470 + ms, Math.trunc(clamp(interval * 0.74, 150, 620)))
   return {
     duration,
     limit,
-    shift: (carry) => (adjacent ? delta + carry : clamp(delta + carry, -limit, limit)),
-    delay: (offset) => clamp(offset * Math.sign(delta), 0, 5) * Math.min(22, Math.floor(duration / 22)),
+    // Cap a distant step first so a rapid reversal keeps the outgoing row's offset.
+    shift: (carry) => (adjacent ? delta + carry : clamp(displacement + carry, -limit, limit)),
+    delay: (offset) => clamp(delta < 0 ? -offset : offset, 0, 5) * Math.min(22, Math.floor(duration / 22)),
   }
 }
 export function syllable(elapsed, duration) {
@@ -44,16 +51,17 @@ export class WordClock {
     this.moving = false
   }
   read(now) {
-    return this.value + (this.moving ? clamp(now - this.anchor, 0, 85) : 0)
+    if (!this.moving) return this.value
+    return this.value + correctedElapsed(clamp(now - this.anchor, 0, 85), this.correctionMs)
   }
   sync(ms, playing, now, reset = false) {
     const predicted = this.read(now)
     const stalled = !reset && playing && this.anchor != null && this.sample === ms
     if (stalled && now - this.anchor < 40) return
-    this.value =
-      !reset && this.moving && playing && !stalled && Math.abs(ms - predicted) < 35
-        ? predicted + (ms - predicted) * 0.25
-        : ms
+    const drift = ms - predicted
+    const tracking = !reset && this.moving && playing && !stalled && Math.abs(drift) < 35
+    this.value = tracking ? predicted : ms
+    this.correctionMs = tracking ? drift * 0.25 : 0
     this.sample = ms
     this.anchor = playing ? now : null
     this.moving = playing && !stalled
@@ -99,8 +107,49 @@ export function restWindow(line, next) {
   if (line) {
     // Unknown line duration can indicate a sustained note. Never replace
     // an untimed line with an inferred interlude.
-    if (!line.words.length) return null
-    start = line.words.reduce((t, w) => Math.max(t, w.startMs + w.durationMs), line.ms) + 450
+    const words = line.words
+    if (!words.length) return null
+    start = words.reduce((t, w) => Math.max(t, w.startMs + w.durationMs), line.ms) + 450
   }
   return next.ms - start >= 4000 ? { start, end: next.ms } : null
+}
+
+// The next sentence may lead the audio by 120 ms. An unfinished syllable
+// owns that interval. Precompute once so even very large lyric sets remain searchable.
+export function cueTimes(lines) {
+  const values=new Float64Array(lines.length)
+  for(let i=0;i<lines.length;i++){
+    const start = lines[i].ms, prev = lines[i - 1]
+    let priorEnd = prev?.wordEnd
+    if (priorEnd === undefined) {
+      const last = prev?.words?.at(-1)
+      priorEnd = last ? last.startMs + last.durationMs : -Infinity
+    }
+    values[i]=Math.max(i?values[i-1]:-Infinity,Math.min(start,Math.max(start-120,priorEnd)))
+  }
+  return values
+}
+export function lineAt(lines,ms,times) {
+  let lo=0,hi=lines.length
+  while(lo<hi){
+    const mid=(lo+hi)>>>1
+    if((times?.[mid]??lines[mid].ms)<=ms)lo=mid+1
+    else hi=mid
+  }
+  let index=lo-1
+  if(lines[index]?.isCredit){
+    for(let i=index-1;i>=0&&lines[i].ms===lines[index].ms;i--)
+      if(!lines[i].isCredit)return i
+  }
+  return index
+}
+export function seekStep(before,after,index,height,interval){
+  if(!before.length || !after.length)return null
+  const target=before.find(r=>r.index===index)||before.find(r=>after.some(a=>r.index===a.index))
+  const common=target && after.find(r=>r.index===target.index)
+  const shift=common?target.top-common.top:index>before.at(-1).index?
+    before.at(-1).bottom-after[0].top:before[0].top-after.at(-1).bottom
+  if (!Number.isFinite(shift) || Math.abs(shift) < positionTolerance) return null
+  const duration=Math.min(Math.trunc(clamp(interval*.74,150,620)),190+Math.floor(100*Math.min(1,Math.abs(shift)/height)))
+  return {shift,duration,joined:!common}
 }

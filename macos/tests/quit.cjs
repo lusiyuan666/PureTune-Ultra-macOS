@@ -13,6 +13,13 @@ async function run() {
     try {
       const w = await app.firstWindow()
       await w.locator('nav button').first().waitFor()
+      const policy = await app.evaluate(({ app }) => ({
+        noShaderDiskCache: app.commandLine.hasSwitch('disable-gpu-shader-disk-cache'),
+        noGPU: app.commandLine.hasSwitch('disable-gpu'),
+        compositor: app.getGPUFeatureStatus().gpu_compositing,
+      }))
+      assert(policy.noShaderDiskCache && !policy.noGPU, 'disable persistent shader writes only')
+      console.log('GPU compositing', policy.compositor)
       if (hide) await (await app.browserWindow(w)).evaluate((win) => win.close())
       await wait(hide === 'native' ? 5800 : 1800)
       const start = performance.now(),

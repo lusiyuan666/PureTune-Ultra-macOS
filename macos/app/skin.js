@@ -1,3 +1,5 @@
+import {attachWheel} from './wheel-motion.js'
+import {prefix} from './ui-kit.js'
 import { $, esc, icon, art, rpc } from './ui-kit.js'
 import { applyTheme } from './ambient.js'
 import {
@@ -33,6 +35,15 @@ const options = (dict, value) =>
     .join('')
 const group = (heading, body) => '<section><h4>' + heading + '</h4>' + body + '</section>'
 const action = (a, b) => '<div class="skinrow"><span>' + a + '</span>' + b + '</div>'
+const templates=[
+  ['恢复经典',{LyricsBackdrop:'Classic'}],
+  ['极简纯白',{Accent:'#335EEA',LyricsMode:'Light',LyricsHighlight:'Black',LyricsBackdrop:'Solid'}],
+  ['纯粹极黑',{Mode:'Dark',LyricsBackdrop:'Solid'}],
+  ['浅色流光',{Background:'Flow',Motion:true,LyricsMode:'Light',LyricsHighlight:'Black',LyricsBackdrop:'DominantBlur'}],
+  ['深色流光',{Mode:'Dark',Background:'Flow',Motion:true,LyricsBackdrop:'DominantBlur'}],
+  ['专辑沉浸',{Background:'Artwork',Accent:'Cover',Glass:'High',LyricsBackdrop:'CinematicCover'}]
+]
+const template=i=>({...preset('RosePaper'),...templates[i][1]})
 const tabs = ['主页', '歌词页', '字体', '我的搭配', '玻璃']
 export async function openSkin(onApply, initial = 0) {
   if ($('#skin')) return
@@ -135,6 +146,10 @@ export async function openSkin(onApply, initial = 0) {
   function content() {
     if (pane === 0)
       return (
+        group('预设','<div class="themeTemplates">'+templates.map(([title],i)=>{
+          const selected=Object.entries(template(i)).every(([k,v])=>v===p[k])
+          return `<button data-skin="template:${i}" aria-pressed="${selected}"><i aria-hidden="true"></i>${title}</button>`
+        }).join('')+'</div>')+
         group(
           '底色',
           row('外观', 'Mode', { System: '跟随系统', Light: '浅色', Dark: '深色' }) +
@@ -228,7 +243,7 @@ export async function openSkin(onApply, initial = 0) {
       ) +
       group(
         '保存当前搭配',
-        '<div class="skinrow"><input id="skinName" maxlength="30" value="' +
+        '<div class="skinrow"><input id="skinName" value="' +
           esc(name) +
           '" placeholder="搭配名称">' +
           button('save', '保存', 'Plus') +
@@ -275,6 +290,7 @@ export async function openSkin(onApply, initial = 0) {
     '</footer>'
   document.body.append(dialog)
   const box = $('#skinOptions')
+  const releaseWheel=attachWheel(box,()=>ctx.hz)
   const message = (t) => (dialog.querySelector('[role=status]').textContent = t)
   const preview = () => {
     cancelAnimationFrame(frame)
@@ -312,7 +328,8 @@ export async function openSkin(onApply, initial = 0) {
       return
     }
     if (el.id === 'skinName') {
-      name = el.value
+      name = prefix(el.value,30)
+      if(!e.isComposing && name!==el.value)el.value=name
       return
     }
     if (el.type !== 'range' && el.type !== 'color') return
@@ -373,7 +390,7 @@ export async function openSkin(onApply, initial = 0) {
     const base = theme.Name
     let n = 2
     while (saved.some((s) => s.Name.toLowerCase() === theme.Name.toLowerCase()))
-      theme.Name = base.slice(0, 25) + ' (' + n++ + ')'
+      theme.Name = prefix(base,30-String(n).length-3) + ' (' + n++ + ')'
     saved.unshift({ ...theme, wallpaper: theme.Profile.Background === 'Image' ? wallpaper : undefined })
     return true
   }
@@ -418,6 +435,9 @@ export async function openSkin(onApply, initial = 0) {
       } else if (op === 'classic') {
         remember()
         Object.assign(p, classic)
+      } else if(op==='template'){
+        remember()
+        p=template(+k)
       } else if (op === 'preset') {
         remember()
         p = preset(k)
@@ -499,8 +519,11 @@ export async function openSkin(onApply, initial = 0) {
       message('操作失败，请检查文件格式、大小和名称')
     }
   }
-  dialog.onkeydown = (e) => e.stopPropagation()
+  dialog.onkeydown = (e) => {
+    if (dialog.open) e.stopPropagation()
+  }
   dialog.onclose = () => {
+    releaseWheel()
     cancelAnimationFrame(frame)
     dialog.remove()
     applyTheme(cfg, ctx.state.track)

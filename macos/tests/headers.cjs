@@ -106,8 +106,8 @@ async function run() {
         }
       })
     })
-    const measure = async (width, height, expected) => {
-      await win.evaluate((win, size) => win.setSize(...size), [width, height])
+    const measure = async (width, height, expected, testScale) => {
+      if (!testScale) await win.evaluate((win, size) => win.setSize(...size), [width, height])
       await w.waitForFunction((width) => innerWidth === width, width)
       await ready()
       await w.waitForTimeout(340)
@@ -116,6 +116,7 @@ async function run() {
         const cover = box('.listHead'),
           filter = box('#filter'),
           heading = box('#record-title')
+        const titleStyle = getComputedStyle(document.querySelector('#record-title'))
         const main = document.querySelector('main')
         return {
           size: Math.round(cover.width),
@@ -126,6 +127,16 @@ async function run() {
           overflow: main.scrollWidth - main.clientWidth,
           top: Math.round(box('#rows .row').top),
           rowHeight: box('#rows .row').height,
+          scale: devicePixelRatio,
+          bottomGap: box('#rows .row').top - cover.bottom,
+          titleOverflow: heading.right - main.getBoundingClientRect().right,
+          titleHeight:
+            heading.height - parseFloat(titleStyle.paddingTop) - parseFloat(titleStyle.paddingBottom),
+          oneLine: parseFloat(titleStyle.lineHeight),
+          clipped:
+            titleStyle.textOverflow === 'ellipsis' &&
+            titleStyle.whiteSpace === 'nowrap' &&
+            titleStyle.overflowX === 'hidden',
         }
       })
       assert(
@@ -133,6 +144,11 @@ async function run() {
         JSON.stringify(t),
       )
       assert.equal(t.size, expected)
+      if (testScale) {
+        assert.equal(t.scale, testScale)
+        assert(t.titleOverflow < 1 && t.bottomGap >= 0, JSON.stringify(t))
+        assert(t.clipped && Math.abs(t.titleHeight - t.oneLine) < 1, JSON.stringify(t))
+      }
       assert.equal(await w.locator('main h1').count(), 1)
       assert.equal(await w.locator('main #filter').count(), 1)
       assert.equal(await w.locator('main [data-act=all]').count(), 1)
@@ -153,6 +169,52 @@ async function run() {
       const top = await measure(width, height, size)
       console.log(width, height, size, top)
       assert(top <= limit)
+    }
+    if (process.env.TEST_SCALE_MATRIX === '1') {
+      // Change only the test renderer. No display settings or window placement changes.
+      const session = await w.context().newCDPSession(w)
+      const initial = await w.evaluate(() => [devicePixelRatio, innerWidth, innerHeight])
+      const title = await text('#record-title')
+      const longTitle = '第一乐章 · 海边公路与晚风 / 夏季歌单 '.repeat(18)
+      await w.locator('#record-title').evaluate((el, s) => {
+        el.textContent = s
+      }, longTitle)
+      try {
+        const desktop = [
+          [1920, 1080, 1],
+          [2048, 1152, 1.25],
+          [2560, 1440, 1.5],
+          [1920, 1080, 2],
+        ]
+        const windows = [1, 1.25, 1.5, 2].flatMap((scale) => [
+          [900, 590, scale],
+          [1190, 765, scale],
+        ])
+        for (const [width, height, scale] of [...desktop, ...windows]) {
+          await session.send('Emulation.setDeviceMetricsOverride', {
+            width,
+            height,
+            deviceScaleFactor: scale,
+            mobile: false,
+          })
+          const cover = Math.round(Math.max(140, Math.min(188, width * 0.1445, height * 0.225)))
+          const top = await measure(width, height, cover, scale)
+          assert(top + 56 < height, 'First row is outside viewport')
+          assert.equal(await text('#record-title'), longTitle.trim())
+          console.log('scale layout', JSON.stringify({ width, height, scale, cover, top }))
+        }
+      } finally {
+        await session.send('Emulation.clearDeviceMetricsOverride')
+        await session.detach()
+        await w.locator('#record-title').evaluate((el, s) => {
+          el.textContent = s
+        }, title)
+        await w.waitForFunction(
+          ([d, x, y]) => devicePixelRatio === d && innerWidth === x && innerHeight === y,
+          initial,
+        )
+      }
+      console.log('PASS emulated display scales, long title and cover proportions')
     }
     assert.match(await text('.record-byline'), /56 分钟/)
     await w.evaluate(() => (document.querySelector('main').scrollTop = 400))

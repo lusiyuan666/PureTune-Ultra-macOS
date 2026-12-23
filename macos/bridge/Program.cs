@@ -36,7 +36,7 @@ internal sealed partial class Core : IDisposable
     static string Message(Exception e) => e switch
     {
         OperationCanceledException => "操作已取消或请求超时",
-        HttpRequestException => "网络连接失败，请检查网络或稍后重试",
+        HttpRequestException => ReadFallback.Explain(e),
         UnauthorizedAccessException => "没有文件访问权限，请重新选择文件或文件夹",
         IOException => "无法读写文件，请检查文件位置和权限",
         KeyNotFoundException => "列表已变化，请刷新后重试",
@@ -51,6 +51,10 @@ internal sealed partial class Core : IDisposable
         {
             var request = JsonSerializer.Deserialize<Request>(line, Json)!;
             id = request.Id;
+            // Console.WriteLine is synchronized per line. Use the same request ID
+            // for all pages so control events can be interleaved while encoding.
+            if (request.Op == "lyrics" && request.Args.Compact && request.Args.StreamPages)
+                request.Args.EmitLyricPage = (index, lyricPage) => Send(new { id, index, lyricPage });
             var data = await Dispatch(request.Op, request.Args);
             Send(new { id, data });
         }
@@ -71,6 +75,9 @@ internal sealed partial class Core : IDisposable
         public string To { get; set; } = "";
         public bool Saver { get; set; } = true;
         public bool Flag { get; set; }
+        public bool Compact { get; set; }
+        public bool StreamPages { get; set; }
+        internal Action<int, string>? EmitLyricPage { get; set; }
         public double Value { get; set; }
         public int Source { get; set; }
     }

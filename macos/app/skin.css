@@ -112,9 +112,6 @@ html:not([data-lyrics='DominantBlur']) #ambient .surface {
   color: var(--lyric-ink);
   text-shadow: 0 1px 8px var(--ink-contrast);
 }
-#lines .line.active b span {
-  text-shadow: none;
-}
 @keyframes inkRelease {
   0%,
   26% {
@@ -656,11 +653,6 @@ html.energySaver .line .verse {
 .line[data-voice='both'] {text-align:center}
 .line[data-voice='backing'] .verse {font-size:.72em;padding-left:1em;opacity:.72}
 #lines .line.overlap .verse {filter:none;opacity:.92;transform:none}
-#lines .line.overlap:not(.active) b span {
-  background-clip:text;
-  color:transparent;
-  background-image:linear-gradient(var(--lyric-faint),var(--lyric-faint));text-shadow:none;
-}
 #aurora {
   position:absolute;
   inset:-12%;
@@ -672,6 +664,9 @@ html.energySaver .line .verse {
     radial-gradient(ellipse at 77% 88%,var(--art-secondary,transparent),transparent 64%);
 }
 @media (prefers-reduced-motion:no-preference){
+  /* Keep the paused colour layer until the entire outgoing panel has faded.
+     A reversal must pick up the same transform before the drift resumes. */
+  html.flow.painted[data-lyric-motion='immersive'][data-render='home']:not(.energySaver):not([data-lyrics='Solid'],[data-lyrics='Classic']) #immersive:is(.preparing,.moving) #aurora,
   html.flow.painted[data-lyric-motion='immersive'][data-render='lyrics']:not(.energySaver):not([data-lyrics='Solid'],[data-lyrics='Classic']) #aurora {
     display:block;
     animation:drift var(--flow-time) ease-in-out infinite alternate;
@@ -742,6 +737,7 @@ dialog :focus-visible,#player :focus-visible,.row :focus-visible{outline-offset:
   to { transform: scale(1.21) translate3d(4%, 3%, 0); }
 }
 @media (prefers-reduced-motion: no-preference) {
+  html.flow[data-render='home']:not(.energySaver):not([data-lyrics='Solid']) #immersive:is(.preparing,.moving) #ambient,
   html.flow[data-render='lyrics']:not(.energySaver):not([data-lyrics='Solid']) #ambient,
   html.flow[data-render='home']:not(.energySaver):is([data-effect='Flow'],[data-effect='Diffuse'],[data-effect='Artwork']) #backdrop {
     animation: albumDrift var(--flow-time) ease-in-out infinite alternate;
@@ -751,7 +747,7 @@ dialog :focus-visible,#player :focus-visible,.row :focus-visible{outline-offset:
   }
 }
 html:not([data-render='home']) #backdrop,
-html:not([data-render='lyrics']) #ambient { animation:none !important }
+html:not([data-render='lyrics']) #immersive:not(.moving,.preparing) #ambient { animation:none !important }
 body:not(.opaque) :is(#shell,#immersive)::after {
   content:'';
   position:fixed;

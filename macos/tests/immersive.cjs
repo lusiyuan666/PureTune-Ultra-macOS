@@ -1,3 +1,4 @@
+const waitForResult = require('./wait-for-result.cjs')
 // Real window geometry, including the auto-hide timer and compositor transitions.
 const { _electron } = require('playwright')
 const assert = require('node:assert/strict')
@@ -123,14 +124,45 @@ async function run() {
     }
     await click('full')
     await ready(true)
-    await w.waitForFunction(async () => (await import('./player.js')).ctx.full)
+    await waitForResult(w, async () => (await import('./player.js')).ctx.full)
     await wait(800)
     await measure('fullscreen')
     await click('full')
     await ready(false)
-    await w.waitForFunction(async () => !(await import('./player.js')).ctx.full)
+    await waitForResult(w, async () => !(await import('./player.js')).ctx.full)
     await wait(650)
     await click('queue')
+    await w.locator('#lyricQueue button.qheart').first().waitFor()
+    const marker = await w.locator('#lyricQueue .current b').first().evaluate((title) => {
+      const style = getComputedStyle(title, '::before')
+      return { content: style.content, width: parseFloat(style.borderLeftWidth) }
+    })
+    assert(marker.content === '""' && marker.width > 0, 'play marker must be visible without a symbol font')
+    const colors = await w.evaluate(async () => {
+      const root = document.querySelector('#immersive')
+      const heart = document.querySelector('#lyricQueue button.qheart:not(.loved)')
+      const before = root.style.getPropertyValue('--lyric-text')
+      const samples = []
+      try {
+        for (const color of ['#ffffff', '#161618']) {
+          root.style.setProperty('--lyric-text', color)
+          // The theme and the button can transition independently.
+          const until = performance.now() + 2200
+          do {
+            await new Promise(requestAnimationFrame)
+            if (getComputedStyle(root).color === getComputedStyle(heart).color) break
+          } while (performance.now() < until)
+          samples.push([getComputedStyle(root).color, getComputedStyle(heart).color])
+        }
+      } finally {
+        if (before) root.style.setProperty('--lyric-text', before)
+        else root.style.removeProperty('--lyric-text')
+      }
+      return samples
+    })
+    assert.notEqual(colors[0][0], colors[1][0])
+    for (const [label, heart] of colors) assert.equal(heart, label, 'queue hearts follow the lyrics theme')
+    console.log('PASS queue heart contrast in light and dark lyrics')
     await wait(3800)
     assert(!(await metrics()).hidden)
     await click('queue')

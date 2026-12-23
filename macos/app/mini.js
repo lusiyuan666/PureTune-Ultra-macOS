@@ -1,3 +1,4 @@
+import { FramePacer, PlaybackClock, clockRunning } from './frame-cadence.mjs'
 import icons from './generated/icons.js'
 const $ = (s) => document.querySelector(s)
 const call = window.compact.call
@@ -36,16 +37,56 @@ function time(seconds) {
   const s = Math.floor(seconds || 0)
   return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0')
 }
-function clock(t) {
-  if ($('#seek').matches(':active')) return
-  $('#seek').value = t
-  $('time').textContent = time(t)
+const slider = $('#seek'), elapsed = $('time')
+const playhead = new PlaybackClock(), pacing = new FramePacer()
+let frame = null, cap = 0, screenHz = 0
+let lastMotion = -Infinity
+document.addEventListener('transitionrun', (event) => {
+  if (event.propertyName !== 'opacity' || state.playing || document.hidden || (cap && cap <= 60)) return
+  const now = performance.now()
+  if (now - lastMotion < 60) return
+  lastMotion = now
+  call('motion').catch(() => {})
+})
+function paint(t) {
+  if (slider.matches(':active')) return
+  slider.value = t
+  const stamp = time(t)
+  if (elapsed.textContent !== stamp) elapsed.textContent = stamp
 }
+function schedule() {
+  if (!clockRunning(state) || document.hidden) {
+    if (frame !== null) cancelAnimationFrame(frame)
+    frame = null
+    pacing.reset()
+  } else if (frame === null) frame = requestAnimationFrame(animate)
+}
+function animate(now) {
+  frame = null
+  if (clockRunning(state) && !document.hidden && pacing.due(now, cap, screenHz))
+    paint(Math.min(state.duration || Infinity, playhead.read(performance.now())))
+  schedule()
+}
+document.addEventListener('visibilitychange', schedule)
 function caption(text) {
   $('#line').textContent = String(text || '').split('\n')[0]
 }
 window.compact.listen((kind, v) => {
-  if (kind === 'time') return clock(v)
+  if (kind === 'hz') {
+    screenHz = v
+    pacing.reset()
+    return
+  }
+  if (kind === 'cap') {
+    cap = v
+    return
+  }
+  if (kind === 'time') {
+    const running = clockRunning(state)
+    playhead.sync(v, running, performance.now())
+    if (!running) paint(v)
+    return
+  }
   if (kind === 'caption') return caption(v)
   if (kind !== 'state') return
   if (v.layout !== state.layout || v.attached !== state.attached || !v.expanded) {
@@ -69,12 +110,15 @@ window.compact.listen((kind, v) => {
   $('[data-op=pin]').hidden = v.attached
   $('[data-op=pin]').classList.toggle('on', v.pinned)
   $('[data-op=pin]').setAttribute('aria-pressed', String(v.pinned))
-  $('#seek').max = v.duration || 1
-  clock(v.position)
+  slider.max = v.duration || 1
+  playhead.sync(v.position, clockRunning(v), performance.now(), state.key !== v.key)
+  paint(v.position || 0)
   $('time:last-child').textContent = time(v.duration)
   if (!$('#volume').matches(':active')) $('#volume').value = v.volume || 0
   caption(v.line)
   state = v
+  cap = v.cap || 0
+  schedule()
 })
 function error(e) {
   const message = $('[role=status]')

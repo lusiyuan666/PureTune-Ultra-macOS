@@ -1,4 +1,6 @@
+import {renditions} from './cover-source.mjs'
 import icons from './generated/icons.js'
+export { prefix } from './text-limits.mjs'
 export const $ = (s) => document.querySelector(s)
 export const $$ = (s) => [...document.querySelectorAll(s)]
 export const esc = (s) =>
@@ -36,7 +38,8 @@ export function art(url, cls = '', name = '', lazy = true) {
   const valid =
     /^https:\/\/(?:[\w-]+\.)*(?:126\.net|163\.com|qq\.com|gtimg\.(?:cn|com)|qpic\.cn|qlogo\.cn)\//i.test(
       clean,
-    ) || /^pure-art:\/\/cover\/2-\d+$/.test(clean)
+    ) || /^pure-art:\/\/cover\/2-\d+(?:\?v=\d+)?$/.test(clean)
+  const images=valid&&renditions(clean,cls)
   return (
     '<span class="art ' +
     cls +
@@ -48,7 +51,8 @@ export function art(url, cls = '', name = '', lazy = true) {
       ? '<img decoding="async" ' +
         (lazy ? 'loading="lazy"' : '') +
         ' alt="" draggable="false" src="' +
-        esc(clean) +
+        esc(images?.src||clean) +
+        (images?'" srcset="'+esc(images.srcset):'')+
         '">'
       : '') +
     '</span>'

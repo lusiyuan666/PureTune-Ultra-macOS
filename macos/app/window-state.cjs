@@ -70,6 +70,14 @@ function transitions(win, publish, hide, timeout = 2700) {
       target = flag ?? !(target ?? full())
       pump()
     },
+    // Native Spaces report the new size and fullscreen flag before the
+    // renderer receives its event. One Escape must dismiss just this layer.
+    exitIfPresented() {
+      if (flight === undefined && !target && !full()) return false
+      target = false
+      pump()
+      return true
+    },
     close() {
       closing = true
       target = false

@@ -100,6 +100,8 @@ async function run() {
     await w.locator('body.idle').waitFor()
     await w.waitForTimeout(680)
     await shot('lyrics')
+    if (process.env.PREVIEW_GALLERY === '1')
+      await require('./gallery.cjs')({ w, rpc, click, track, profile, app })
     console.log(
       'Captured public previews',
       track.name,

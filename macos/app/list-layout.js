@@ -1,5 +1,6 @@
 import { $, btn, esc, art, pop } from './ui-kit.js'
 import { cfg, save } from './player.js'
+import { DragScrollClock } from './frame-cadence.mjs'
 
 export function rowHeight() {
   return [46, 56, 66].includes(cfg.rowHeight) ? cfg.rowHeight : 56
@@ -73,19 +74,36 @@ export function folded(page, songs) {
   )
 }
 let watch
-export function watchRecord(main) {
+export function watchRecord(main,previous) {
   watch?.disconnect()
   const record = main.querySelector('.record'),
     fold = $('#folded')
   if (!record || !fold) return
-  const img = record.querySelector('.listHead img')
+  let img = record.querySelector('.listHead img')
+  if(previous?.naturalWidth && img) {
+    previous.classList.remove('underlay')
+    if(previous.src===img.src){
+      img.replaceWith(previous)
+      img=previous
+    }else if(!matchMedia('(prefers-reduced-motion: reduce)').matches){
+      previous.classList.add('underlay')
+      img.after(previous)
+      const stale=setTimeout(()=>{if(previous.parentElement===img.parentElement)previous.remove()},2000)
+      img.decode().then(()=>{
+        if(!img.isConnected||!previous.isConnected||previous.parentElement!==img.parentElement)return
+        clearTimeout(stale)
+        previous.animate([{opacity:1},{opacity:0}],{duration:230,easing:'ease-out'})
+          .finished.then(()=>{if(previous.parentElement===img.parentElement)previous.remove()},()=>{})
+      },()=>{if(previous.parentElement===img.parentElement)previous.remove()})
+    }
+  }
   if (img) {
     const tint = () => {
       if (record.isConnected && img.naturalWidth)
-        record.style.setProperty('--record-art', 'url(' + JSON.stringify(img.src) + ')')
+        record.style.setProperty('--record-art', 'url(' + JSON.stringify(img.currentSrc||img.src) + ')')
     }
     if (img.complete) tint()
-    else img.addEventListener('load', tint, { once: true })
+    img.onload=tint
   }
   watch = new IntersectionObserver(
     ([entry]) => {
@@ -97,10 +115,12 @@ export function watchRecord(main) {
   )
   watch.observe(record)
 }
+const dragClock = new DragScrollClock()
 let animation = 0,
   point,
   marked
 export function stopDrag() {
+  dragClock.reset()
   cancelAnimationFrame(animation)
   animation = 0
   point = null
@@ -125,16 +145,18 @@ export function dragMove(row, e, queue, start) {
   point = { scroller, y: e.clientY, queue }
   if (!animation) animation = requestAnimationFrame(scrollDrag)
 }
-function scrollDrag() {
+function scrollDrag(now) {
   animation = 0
   if (!point || !point.scroller.isConnected) return stopDrag()
   const { scroller, y, queue } = point
   const box = scroller.getBoundingClientRect()
   const edge = y > box.bottom - (queue ? 36 : 106) ? 1 : y < box.top + (queue ? 40 : 90) ? -1 : 0
+  const distance = dragClock.distance(now, edge)
   if (edge) {
     const pos = scroller.scrollTop
-    scroller.scrollTop += edge * 9
-    if (pos !== scroller.scrollTop) animation = requestAnimationFrame(scrollDrag)
+    if (distance) scroller.scrollTop += distance
+    if (!distance || pos !== scroller.scrollTop) animation = requestAnimationFrame(scrollDrag)
+    else dragClock.reset()
   }
 }
 export function dropTarget(items, from, row, e) {

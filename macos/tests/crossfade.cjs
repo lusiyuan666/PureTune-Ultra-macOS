@@ -1,3 +1,4 @@
+const waitForResult = require('./wait-for-result.cjs')
 const assert = require('node:assert/strict')
 const fixture = require('./playback-fixture.cjs')
 fixture(async ({ w, rpc, click, wait, keys }) => {
@@ -6,7 +7,7 @@ fixture(async ({ w, rpc, click, wait, keys }) => {
   await w.evaluate(() => document.querySelector('.gear').click())
   await w.locator('[data-act="equalizer"]').click()
   await w.locator('#crossfade').selectOption('4')
-  await w.waitForFunction(async () => (await window.pure.invoke('tone')).crossfade === 4)
+  await waitForResult(w, async () => (await window.pure.invoke('tone')).crossfade === 4)
   await click('closeDialog')
   await assert.rejects(rpc('crossfade', { value: 13 }), /整数/)
   await rpc('seek', { value: 18.4 })
